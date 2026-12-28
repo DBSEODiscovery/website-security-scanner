@@ -1,0 +1,14 @@
+{
+  "name": "website-security-scanner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Passive website security scanner (React + Vite + Tailwind client, Node.js + Express + Cheerio server)",
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "build": "npm install --prefix server && npm install --prefix client && npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "test": "npm --prefix server test"
+  }
+}

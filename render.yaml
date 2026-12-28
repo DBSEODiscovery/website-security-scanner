@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: website-security-scanner
+    runtime: node
+    plan: free
+    buildCommand: npm install --prefix server && npm install --prefix client && npm run build --prefix client
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "20"
+      - key: VT_API_KEY
+        sync: false
+      - key: CLIENT_ORIGINS
+        sync: false
+      - key: VT_REQUESTS_PER_MINUTE
+        value: "4"
+      - key: VT_REQUESTS_PER_DAY
+        value: "500"
