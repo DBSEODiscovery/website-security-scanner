@@ -64,6 +64,126 @@ function parseSsePayload(event) {
   }
 }
 
+const HARDENING_CATEGORIES = new Set(['SSL', 'Headers']);
+
+function isHardeningFinding(finding) {
+  return HARDENING_CATEGORIES.has(finding?.category);
+}
+
+function isReviewFinding(finding) {
+  return finding?.confidence === 'Possible' && String(finding?.category || '').startsWith('WordPress');
+}
+
+function plainLanguageSummary(report, findings) {
+  const infection = findings.filter(
+    (finding) => !isHardeningFinding(finding) && !(finding?.confidence === 'Possible' && String(finding?.category || '').startsWith('WordPress'))
+  );
+  const review = findings.filter(
+    (finding) => finding?.confidence === 'Possible' && String(finding?.category || '').startsWith('WordPress')
+  );
+  const hardening = findings.filter((finding) => isHardeningFinding(finding));
+  const wp = report?.target?.wordpress;
+  const vt = report?.target?.virustotal;
+  const parts = [];
+
+  if (wp?.isWordPress && wp.homepageWasWordPress === false && wp.detectedOn) {
+    parts.push(`The homepage is not WordPress, but a WordPress site was found at ${wp.detectedOn}.`);
+  } else if (wp?.isWordPress) {
+    parts.push('This website is running WordPress.');
+  } else {
+    parts.push('No WordPress install was found on the scanned page or the linked /blog section.');
+  }
+
+  if (infection.length > 0) {
+    parts.push(
+      `${infection.length} possible infection, spam injection, malware, or WordPress security issue(s) need review. These are listed first.`
+    );
+  } else {
+    parts.push('No malware, spam injection, or WordPress vulnerability was found in the public pages, blog feed, and recent posts we checked.');
+  }
+
+  if (review.length > 0) {
+    parts.push(
+      `${review.length} WordPress plugin/theme version(s) could not be confirmed from outside, so those items need a manual version check.`
+    );
+  }
+
+  if (hardening.length > 0) {
+    parts.push(
+      `${hardening.length} hardening warning(s) are missing security headers or SSL settings. These are not a virus.`
+    );
+  }
+
+  if (vt?.checked && vt.stats) {
+    parts.push(
+      `VirusTotal: ${vt.stats.malicious || 0} engine(s) flagged this URL as malicious.`
+    );
+  }
+
+  return parts.join(' ');
+}
+
+function FindingCard({ finding }) {
+  return (
+    <article className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+            SEVERITY_BADGE[finding.severity] || SEVERITY_BADGE.Info
+          }`}
+        >
+          {finding.severity}
+        </span>
+        <span className={`text-xs font-medium ${CONFIDENCE_BADGE[finding.confidence] || 'text-slate-300'}`}>
+          {finding.confidence}
+        </span>
+        <span className="text-xs text-slate-500">· {finding.category}</span>
+      </div>
+
+      <h3 className="mt-2 text-base font-semibold text-white">{finding.title}</h3>
+      <p className="mt-2 text-sm text-slate-300">{finding.risk}</p>
+
+      <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs">
+        <p className="font-semibold text-slate-300">Evidence</p>
+        {finding.evidence?.url && (
+          <p className="mt-1 break-all font-mono text-slate-400">URL: {finding.evidence.url}</p>
+        )}
+        {finding.evidence?.snippet && (
+          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-slate-200">
+            {finding.evidence.snippet}
+          </pre>
+        )}
+        {finding.evidence?.detail && <p className="mt-1.5 text-slate-400">{finding.evidence.detail}</p>}
+      </div>
+
+      <div className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs">
+        <p className="font-semibold text-emerald-300">Where to fix</p>
+        <p className="mt-1 text-slate-200">
+          {finding.fix?.where}
+          {!finding.fix?.exactFileKnown && (
+            <span className="ml-1 text-slate-400">(exact file path cannot be confirmed from outside)</span>
+          )}
+        </p>
+        {finding.fix?.steps?.length > 0 && (
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-slate-300">
+            {finding.fix.steps.map((stepText, idx) => (
+              <li key={idx}>{stepText}</li>
+            ))}
+          </ol>
+        )}
+        {finding.fix?.fixedVersion && (
+          <p className="mt-1.5 font-medium text-emerald-200">Fixed version: {finding.fix.fixedVersion}</p>
+        )}
+        {finding.fix?.verify && (
+          <p className="mt-2 text-slate-400">
+            <strong className="text-slate-200">Verify:</strong> {finding.fix.verify}
+          </p>
+        )}
+      </div>
+    </article>
+  );
+}
+
 function ComponentList({ title, items }) {
   if (!items?.length) {
     return (
@@ -237,6 +357,11 @@ export default function App() {
   const wordpress = report?.target?.wordpress;
   const virustotal = report?.target?.virustotal;
   const vtStats = virustotal?.stats;
+  const infectionFindings = findings.filter(
+    (finding) => !isHardeningFinding(finding) && !isReviewFinding(finding)
+  );
+  const reviewFindings = findings.filter((finding) => isReviewFinding(finding));
+  const hardeningFindings = findings.filter((finding) => isHardeningFinding(finding));
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -375,7 +500,10 @@ export default function App() {
               ))}
             </div>
 
-            <p className="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-400">
+            <p className="mt-4 rounded-xl border border-sky-500/20 bg-sky-500/5 p-3 text-sm text-slate-200">
+              {plainLanguageSummary(report, findings)}
+            </p>
+            <p className="mt-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-400">
               {report.summary.disclaimer}
             </p>
           </section>
@@ -386,6 +514,7 @@ export default function App() {
             <h2 className="text-lg font-semibold text-white">WordPress inventory</h2>
             <p className="mt-1 text-sm text-slate-400">
               Detected from public HTML, plugin readme files, and theme stylesheets.
+              {wordpress.detectedOn ? ` Checked page: ${wordpress.detectedOn}.` : ''}
             </p>
             <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-sm">
               <p className="text-slate-200">
@@ -463,81 +592,44 @@ export default function App() {
           </section>
         )}
 
-        {findings.length > 0 && (
+        {infectionFindings.length > 0 && (
           <section className="mt-6 space-y-4">
-            <h2 className="text-lg font-semibold text-white">Findings ({findings.length})</h2>
-            {findings.map((finding) => (
-              <article
-                key={finding.id}
-                className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                      SEVERITY_BADGE[finding.severity] || SEVERITY_BADGE.Info
-                    }`}
-                  >
-                    {finding.severity}
-                  </span>
-                  <span
-                    className={`text-xs font-medium ${
-                      CONFIDENCE_BADGE[finding.confidence] || 'text-slate-300'
-                    }`}
-                  >
-                    {finding.confidence}
-                  </span>
-                  <span className="text-xs text-slate-500">· {finding.category}</span>
-                </div>
+            <h2 className="text-lg font-semibold text-white">
+              Possible infection or security issues ({infectionFindings.length})
+            </h2>
+            <p className="text-sm text-slate-400">
+              Malware, spam injection, cloaking, reputation flags, and WordPress vulnerabilities appear here.
+            </p>
+            {infectionFindings.map((finding) => (
+              <FindingCard key={finding.id} finding={finding} />
+            ))}
+          </section>
+        )}
 
-                <h3 className="mt-2 text-base font-semibold text-white">{finding.title}</h3>
-                <p className="mt-2 text-sm text-slate-300">{finding.risk}</p>
+        {reviewFindings.length > 0 && (
+          <section className="mt-6 space-y-4">
+            <h2 className="text-lg font-semibold text-white">
+              Needs a version check ({reviewFindings.length})
+            </h2>
+            <p className="text-sm text-slate-400">
+              These WordPress plugins or themes were found, but their versions are hidden. They are not confirmed infections.
+            </p>
+            {reviewFindings.map((finding) => (
+              <FindingCard key={finding.id} finding={finding} />
+            ))}
+          </section>
+        )}
 
-                <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs">
-                  <p className="font-semibold text-slate-300">Evidence</p>
-                  {finding.evidence?.url && (
-                    <p className="mt-1 break-all font-mono text-slate-400">
-                      URL: {finding.evidence.url}
-                    </p>
-                  )}
-                  {finding.evidence?.snippet && (
-                    <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-slate-200">
-                      {finding.evidence.snippet}
-                    </pre>
-                  )}
-                  {finding.evidence?.detail && (
-                    <p className="mt-1.5 text-slate-400">{finding.evidence.detail}</p>
-                  )}
-                </div>
-
-                <div className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs">
-                  <p className="font-semibold text-emerald-300">Where to fix</p>
-                  <p className="mt-1 text-slate-200">
-                    {finding.fix?.where}
-                    {!finding.fix?.exactFileKnown && (
-                      <span className="ml-1 text-slate-400">
-                        (exact file path cannot be confirmed from outside)
-                      </span>
-                    )}
-                  </p>
-                  {finding.fix?.steps?.length > 0 && (
-                    <ol className="mt-2 list-decimal space-y-1 pl-5 text-slate-300">
-                      {finding.fix.steps.map((stepText, idx) => (
-                        <li key={idx}>{stepText}</li>
-                      ))}
-                    </ol>
-                  )}
-                  {finding.fix?.fixedVersion && (
-                    <p className="mt-1.5 font-medium text-emerald-200">
-                      Fixed version: {finding.fix.fixedVersion}
-                    </p>
-                  )}
-                  {finding.fix?.verify && (
-                    <p className="mt-2 text-slate-400">
-                      <strong className="text-slate-200">Verify:</strong> {finding.fix.verify}
-                    </p>
-                  )}
-                </div>
-              </article>
+        {hardeningFindings.length > 0 && (
+          <section className="mt-6 space-y-4">
+            <h2 className="text-lg font-semibold text-white">
+              Hardening warnings ({hardeningFindings.length})
+            </h2>
+            <p className="text-sm text-slate-400">
+              Missing security headers and SSL settings. These are not a virus, but they should still be fixed.
+            </p>
+            {hardeningFindings.map((finding) => (
+              <FindingCard key={finding.id} finding={finding} />
             ))}
           </section>
         )}

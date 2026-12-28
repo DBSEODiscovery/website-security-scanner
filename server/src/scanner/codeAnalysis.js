@@ -63,8 +63,50 @@ const OBFUSCATION_PATTERNS = [
   },
 ];
 
+function isEmojiOrJoinerEscape(blob) {
+  const codes = [...String(blob).matchAll(/\\u([0-9a-fA-F]{4})/g)].map((match) =>
+    Number.parseInt(match[1], 16)
+  );
+  if (codes.length < 8) return false;
+  const emojiish = codes.filter(
+    (code) =>
+      (code >= 0xd800 && code <= 0xdfff) ||
+      code === 0x200d ||
+      code === 0x200b ||
+      code === 0xfe0f
+  ).length;
+  return emojiish / codes.length >= 0.6;
+}
+
 const SPAM_KEYWORDS_REGEX =
   /\b(viagra|cialis|levitra|casino|poker|slot\s*gacor|online\s*gambling|sportsbook|payday\s*loan|buy\s*cheap\s*meds|replica\s*watch|escort|betting\s*tips|crypto\s*doubler|free\s*spins)\b/i;
+
+export function findSpamKeywordHits(text) {
+  const re = new RegExp(SPAM_KEYWORDS_REGEX.source, 'gi');
+  const hits = [];
+  const seen = new Set();
+  let match;
+  while ((match = re.exec(String(text || ''))) !== null) {
+    const word = match[0].toLowerCase().replace(/\s+/g, ' ');
+    if (seen.has(word)) continue;
+    seen.add(word);
+    const idx = match.index ?? 0;
+    hits.push({
+      word,
+      snippet: String(text).slice(Math.max(0, idx - 70), idx + 110).replace(/\s+/g, ' ').trim(),
+    });
+  }
+  return hits;
+}
+
+function isSearchResultsPage(finalUrl, title = '') {
+  try {
+    if (new URL(finalUrl).searchParams.has('s')) return true;
+  } catch {
+    // Ignore invalid URLs.
+  }
+  return /^you searched for\b/i.test(String(title || '').trim());
+}
 
 const KNOWN_LEGIT_HIDDEN_IFRAME_HOSTS = [
   'www.googletagmanager.com',
@@ -200,6 +242,9 @@ function analyzeScriptCode(code, sourceUrl, findings, seenObfuscation, seenMiner
 
   for (const pattern of OBFUSCATION_PATTERNS) {
     const match = code.match(pattern.regex);
+    if (match && pattern.id === 'unicode-escape-blob' && isEmojiOrJoinerEscape(match[0])) {
+      continue;
+    }
     if (match && !seenObfuscation.has(pattern.id)) {
       seenObfuscation.add(pattern.id);
       const idx = match.index ?? 0;
@@ -527,7 +572,44 @@ export async function analyzeCode({
     }
   });
 
-  // 5. Hidden spam links
+  // 5. Visible spam injection in page text (common on hacked WordPress posts)
+  const pageTitle = $('title').first().text();
+  if (!isSearchResultsPage(finalUrl, pageTitle)) {
+    const visibleRoot = cheerio.load(html);
+    visibleRoot('script, style, noscript, svg').remove();
+    const visibleText = visibleRoot('body').text().replace(/\s+/g, ' ').trim();
+    const spamHits = findSpamKeywordHits(visibleText);
+    if (spamHits.length > 0) {
+      findings.push(
+        createFinding({
+          ruleId: 'visible-spam-injection',
+          title: `Spam content found in public page text (${spamHits.map((hit) => hit.word).join(', ')})`,
+          severity: 'High',
+          confidence: 'Suspicious',
+          category: 'Code Analysis',
+          evidence: {
+            url: finalUrl,
+            snippet: spamHits[0].snippet,
+            detail: `Visible page text contains spam keyword(s): ${spamHits.map((hit) => hit.word).join(', ')}. This is a common sign of hacked WordPress posts or SEO spam injection.`,
+          },
+          risk: 'Injected casino, pharma, or gambling text can get a site flagged by Google, damage search rankings, and indicate that posts or the database were altered.',
+          fix: {
+            where: 'WordPress posts/pages, theme templates, widgets, or the database content table',
+            exactFileKnown: false,
+            steps: [
+              'Open the page URL in evidence and search the article text for the spam sentence.',
+              'Edit the post in WordPress admin and delete the unrelated casino/pharma paragraph.',
+              'Check other posts, the RSS feed, and recently modified content for the same injection.',
+              'Change WordPress, hosting, FTP, and database passwords, then update plugins and themes.',
+            ],
+            verify: 'Open the same post and RSS feed again and confirm the spam sentence is gone.',
+          },
+        })
+      );
+    }
+  }
+
+  // 6. Hidden spam links
   const hiddenSpamSamples = [];
   $('a[href]').each((_, el) => {
     const $el = $(el);

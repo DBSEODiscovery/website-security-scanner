@@ -53,13 +53,26 @@ export async function checkExposures(finalUrl, { fetchFn, timeoutMs = 6_000, max
   const checkedPaths = [];
 
   let origin;
+  let pathPrefix = '';
   try {
-    origin = new URL(finalUrl).origin;
+    const parsed = new URL(finalUrl);
+    origin = parsed.origin;
+    pathPrefix = parsed.pathname.replace(/\/+$/, '');
+    if (!pathPrefix || pathPrefix === '/') pathPrefix = '';
   } catch {
     return { findings, couldNotCheck: ['Could not parse origin URL for exposure checks.'], checkedPaths };
   }
 
-  for (const probe of EXPOSURE_PATHS) {
+  const probes = [];
+  if (pathPrefix) {
+    probes.push(
+      { path: `${pathPrefix}/wp-content/debug.log`, type: 'debug_log', label: 'WordPress debug.log' },
+      { path: `${pathPrefix}/wp-content/uploads/`, type: 'dir_listing', label: 'WordPress uploads directory' }
+    );
+  }
+  probes.push(...EXPOSURE_PATHS);
+
+  for (const probe of probes) {
     const probeUrl = `${origin}${probe.path}`;
     try {
       const res = await fetchFn(probeUrl, {
@@ -67,9 +80,6 @@ export async function checkExposures(finalUrl, { fetchFn, timeoutMs = 6_000, max
         maxBytes,
         maxRedirects: 2,
         truncateOnLimit: true,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; WebsiteSecurityScanner/1.0)',
-        },
       });
 
       checkedPaths.push({ path: probe.path, status: res.status });

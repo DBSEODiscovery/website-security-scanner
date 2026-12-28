@@ -7,6 +7,8 @@ import { sortFindings, summarizeFindings } from './findings.js';
 import { SCAN_STEPS, STEP_STATUS } from './scanSteps.js';
 import { analyzeSslAndHeaders, inspectTlsCertificate } from './sslAndHeaders.js';
 import { checkVirusTotal } from './virusTotal.js';
+import { discoverRelatedWordPressPage } from './relatedPages.js';
+import { scanWordPressPublicContent } from './wordpressContent.js';
 import { detectWordPress } from './wpDetector.js';
 import { checkWpScanSecondary } from './wpScanClient.js';
 import { checkWordPressVulnerabilities } from './wpVulnerability.js';
@@ -49,6 +51,14 @@ export async function runScan(rawUrl, options = {}) {
   const startedMs = Date.now();
   const allFindings = [];
   let vtSummary = null;
+  const browserFetch = (url, opts = {}) =>
+    fetchFn(url, {
+      ...opts,
+      headers: {
+        'User-Agent': BROWSER_USER_AGENT,
+        ...(opts.headers || {}),
+      },
+    });
   const stepMap = new Map(
     SCAN_STEPS.map((s) => [
       s.id,
@@ -239,7 +249,7 @@ export async function runScan(rawUrl, options = {}) {
           html: browserRes.body,
           finalUrl,
           redirects: browserRes.redirects,
-          fetchFn,
+          fetchFn: browserFetch,
         })
       : {
           findings: [],
@@ -254,7 +264,7 @@ export async function runScan(rawUrl, options = {}) {
       STEP_STATUS.RUNNING,
       'Checking for exposed debug.log and open directory listings...'
     );
-    const exposureResult = await checkExposures(finalUrl, { fetchFn });
+    const exposureResult = await checkExposures(finalUrl, { fetchFn: browserFetch });
 
     const combinedFindings = [...codeResult.findings, ...exposureResult.findings];
     const combinedErrors = [...codeResult.couldNotCheck, ...exposureResult.couldNotCheck];
@@ -296,7 +306,7 @@ export async function runScan(rawUrl, options = {}) {
     );
   } else {
     emitStep('cloaking', STEP_STATUS.RUNNING, 'Comparing normal browser view with Googlebot view...');
-    const cloakResult = await checkCloaking(finalUrl, browserRes, { fetchFn });
+    const cloakResult = await checkCloaking(finalUrl, browserRes, { fetchFn: browserFetch });
     recordFindings(cloakResult.findings);
 
     if (cloakResult.findings.length > 0) {
@@ -351,8 +361,53 @@ export async function runScan(rawUrl, options = {}) {
       html: browserRes.body,
       headers: browserRes.headers,
       finalUrl,
-      fetchFn,
+      fetchFn: browserFetch,
     });
+
+    if (!wpInfo.isWordPress) {
+      emitStep(
+        'wp_detection',
+        STEP_STATUS.RUNNING,
+        'Homepage is not WordPress. Checking linked sections such as /blog/...'
+      );
+      const related = await discoverRelatedWordPressPage({
+        html: browserRes.body,
+        finalUrl,
+        fetchFn: browserFetch,
+      });
+      wpInfo.relatedPagesChecked = related?.checked || [];
+      if (related?.url && related.html) {
+        const relatedInfo = await detectWpFn({
+          html: related.html,
+          headers: related.headers,
+          finalUrl: related.url,
+          fetchFn: browserFetch,
+        });
+        wpInfo = {
+          ...relatedInfo,
+          homepageWasWordPress: false,
+          detectedOn: related.url,
+          relatedPagesChecked: related.checked,
+        };
+        const relatedCode = await analyzeCode({
+          html: related.html,
+          finalUrl: related.url,
+          redirects: [],
+          fetchFn: browserFetch,
+        });
+        recordFindings(relatedCode.findings);
+        if (relatedCode.findings.length > 0) {
+          emitStep(
+            'code_analysis',
+            STEP_STATUS.ISSUE,
+            `${relatedCode.findings.length} suspicious pattern(s) on the WordPress section ${related.url}.`,
+            { relatedUrl: related.url }
+          );
+        }
+      }
+    } else {
+      wpInfo = { ...wpInfo, homepageWasWordPress: true, detectedOn: finalUrl, relatedPagesChecked: [] };
+    }
 
     if (wpInfo.isWordPress) {
       const coreLabel = wpInfo.coreVersion
@@ -363,10 +418,13 @@ export async function runScan(rawUrl, options = {}) {
       const partialNote = wpInfo.truncatedPlugins > 0
         ? ` (checked first ${pluginCount}, ${wpInfo.truncatedPlugins} more skipped)`
         : '';
+      const locationNote = wpInfo.detectedOn && wpInfo.homepageWasWordPress === false
+        ? ` Found on ${wpInfo.detectedOn} (the homepage itself is not WordPress).`
+        : '';
       emitStep(
         'wp_detection',
         STEP_STATUS.DONE,
-        `WordPress detected — ${coreLabel}, ${pluginCount} plugin(s), ${themeCount} theme(s)${partialNote}.`,
+        `WordPress detected — ${coreLabel}, ${pluginCount} plugin(s), ${themeCount} theme(s)${partialNote}.${locationNote}`,
         {
           isWordPress: true,
           coreVersion: wpInfo.coreVersion,
@@ -406,6 +464,36 @@ export async function runScan(rawUrl, options = {}) {
         if ((wpScanResult.findings || []).length > 0) {
           wpScanNote = ` WPScan added ${wpScanResult.findings.length} extra finding(s).`;
         }
+      }
+
+      emitStep(
+        'code_analysis',
+        STEP_STATUS.RUNNING,
+        `Checking the WordPress feed and recent posts on ${wpInfo.wordpressBase || wpInfo.detectedOn}...`
+      );
+      const wpContent = await scanWordPressPublicContent({
+        wordpressBase: wpInfo.wordpressBase || wpInfo.detectedOn,
+        fetchFn: browserFetch,
+      });
+      recordFindings(wpContent.findings);
+      if (wpInfo.wordpressBase) {
+        try {
+          const origin = new URL(finalUrl).origin;
+          if (wpInfo.wordpressBase.replace(/\/$/, '') !== origin) {
+            const wpExposure = await checkExposures(`${wpInfo.wordpressBase}/`, { fetchFn: browserFetch });
+            recordFindings(wpExposure.findings);
+          }
+        } catch {
+          // Keep the main scan going if the WordPress base URL is odd.
+        }
+      }
+      if (wpContent.findings.length > 0) {
+        emitStep(
+          'code_analysis',
+          STEP_STATUS.ISSUE,
+          `${wpContent.findings.length} suspicious pattern(s) in the WordPress feed or recent posts.`,
+          { checkedUrls: wpContent.checkedUrls }
+        );
       }
 
       const wpFindingsCount =
@@ -456,8 +544,10 @@ export async function runScan(rawUrl, options = {}) {
       emitStep(
         'wp_detection',
         STEP_STATUS.DONE,
-        'No WordPress signatures detected on this page.',
-        { isWordPress: false }
+        wpInfo.relatedPagesChecked?.length
+          ? `No WordPress signatures on the homepage. Also checked: ${wpInfo.relatedPagesChecked.join(', ')}.`
+          : 'No WordPress signatures detected on this page.',
+        { isWordPress: false, relatedPagesChecked: wpInfo.relatedPagesChecked || [] }
       );
       emitStep(
         'vulnerabilities',

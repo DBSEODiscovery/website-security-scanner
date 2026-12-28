@@ -51,6 +51,16 @@ describe('codeAnalysis - passive heuristic checks', () => {
     }
   });
 
+  it('does not flag emoji unicode escapes used by normal WordPress scripts', async () => {
+    const emojiBlob = '\\ud83c\\udde8\\ud83c\\uddf6\\ud83c\\udde8\\u200b\\ud83c\\uddf6\\ud83c\\udff4\\udb40\\udc67\\udb40\\udc62\\udb40\\udc65\\udb40\\udc6e\\ud83c\\udff4\\u200b\\udb40\\udc67\\u200b\\udb40\\udc62';
+    const html = `<html><body><script>var flags = "${emojiBlob}";</script></body></html>`;
+    const result = await analyzeCode({ html, finalUrl: 'https://mysite.example/' });
+    assert.equal(
+      result.findings.some((f) => f.ruleId === 'obfuscated-js-unicode-escape-blob'),
+      false
+    );
+  });
+
   it('detects crypto miner script domain and inline API', async () => {
     const html = `
       <html><body>
@@ -62,6 +72,26 @@ describe('codeAnalysis - passive heuristic checks', () => {
     const ruleIds = new Set(result.findings.map((f) => f.ruleId));
     assert.ok(ruleIds.has('crypto-miner-domain'));
     assert.ok(ruleIds.has('crypto-miner-code'));
+  });
+
+  it('detects visible casino spam injected into an otherwise normal article', async () => {
+    const html = `
+      <html>
+        <head><title>Why Are Soya Chunks the Ultimate Protein Boost for Vegetarians?</title></head>
+        <body>
+          <p>Good quality soya chunks provide better texture, taste and consistency.</p>
+          <p>When choosing an online casino for online gambling, users and players should take into account the following:</p>
+        </body>
+      </html>
+    `;
+    const result = await analyzeCode({
+      html,
+      finalUrl: 'https://mysite.example/blog/soya-chunks/',
+    });
+    const finding = result.findings.find((item) => item.ruleId === 'visible-spam-injection');
+    assert.ok(finding);
+    assert.equal(finding.severity, 'High');
+    assert.match(finding.evidence.snippet, /casino/i);
   });
 
   it('detects hidden spam links with spam keywords', async () => {

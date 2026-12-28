@@ -9,7 +9,8 @@ Passive website security scanner built with **React + Vite + Tailwind** (`client
 - HTTPS, TLS certificate, and security headers
 - Passive HTML/JS heuristics, exposed `debug.log`, and directory listings
 - Browser vs Googlebot cloaking comparison
-- WordPress core/plugin/theme detection and WPVulnerability matching
+- WordPress core/plugin/theme detection, including subdirectory installs such as `/blog/`, plus WPVulnerability matching
+- Public WordPress RSS feed and recent posts, to catch spam injected into articles
 - VirusTotal API v3 URL reputation (server-side key, queue, cache, 429 handling)
 
 ## Local Setup

@@ -2,6 +2,25 @@ import * as cheerio from 'cheerio';
 
 const SAFE_SLUG_REGEX = /^[a-z0-9][a-z0-9_-]{0,99}$/i;
 const VERSION_REGEX = /^\d+(?:\.\d+){1,4}(?:-[a-zA-Z0-9.]+)?$/;
+const CORE_REST_NAMESPACES = new Set([
+  'oembed/1.0',
+  'wp/v2',
+  'wp-site-health/v1',
+  'wp-block-editor/v1',
+  'wp-abilities/v1',
+]);
+const NAMESPACE_PLUGIN_SLUGS = {
+  'contact-form-7/v1': 'contact-form-7',
+  'litespeed/v1': 'litespeed-cache',
+  'litespeed/v3': 'litespeed-cache',
+  'yoast/v1': 'wordpress-seo',
+  'wordfence/v1': 'wordfence',
+  'wordfence-login-security/v1': 'wordfence',
+  'redirection/v1': 'redirection',
+  'code-snippets/v1': 'code-snippets',
+  'woocommerce/v1': 'woocommerce',
+  'jetpack/v4': 'jetpack',
+};
 
 function cleanVersion(raw) {
   if (!raw || typeof raw !== 'string') return null;
@@ -142,6 +161,7 @@ export function extractWordPressSignals({ html = '', headers = {}, finalUrl = ''
   return {
     isWordPress,
     finalUrl,
+    wordpressBase: isWordPress ? detectWordPressBase(normalizedContent, finalUrl) : null,
     signals: uniqueSignals,
     coreVersion,
     coreVersionSource,
@@ -154,6 +174,38 @@ export function extractWordPressSignals({ html = '', headers = {}, finalUrl = ''
       verHints: [...t.verHints],
     })),
   };
+}
+
+/**
+ * WordPress is often installed in a subdirectory such as /blog/.
+ * Version probes must use that base, not the site origin.
+ */
+export function detectWordPressBase(content, finalUrl) {
+  let origin = '';
+  try {
+    origin = new URL(finalUrl).origin;
+  } catch {
+    return '';
+  }
+
+  const normalized = String(content || '').replace(/\\\//g, '/');
+  const absolute = normalized.match(/https?:\/\/[^"'\\\s<>]+\/wp-(?:content|includes|json)\//i);
+  if (absolute) {
+    try {
+      const parsed = new URL(absolute[0]);
+      if (parsed.origin === origin) {
+        return parsed.href.replace(/\/wp-(?:content|includes|json)\/$/i, '').replace(/\/$/, '');
+      }
+    } catch {
+      // Fall through to relative matching.
+    }
+  }
+
+  const relative = normalized.match(/(?:^|["'(=\s])(\/[^"'\\\s<>]*?)\/wp-(?:content|includes|json)\//i);
+  if (relative?.[1]) {
+    return `${origin}${relative[1].replace(/\/$/, '')}`;
+  }
+  return origin;
 }
 
 /**
@@ -185,12 +237,13 @@ export async function detectWordPress({
     };
   }
 
-  let origin;
+  let wordpressBase = initial.wordpressBase;
   try {
-    origin = new URL(finalUrl).origin;
+    if (!wordpressBase) wordpressBase = new URL(finalUrl).origin;
   } catch {
     return {
       ...initial,
+      wordpressBase: null,
       plugins: initial.plugins.map((p) => ({ slug: p.slug, version: null, versionSource: null })),
       themes: initial.themes.map((t) => ({ slug: t.slug, version: null, versionSource: null })),
       couldNotCheck: ['Could not parse origin URL for version checks.'],
@@ -205,7 +258,7 @@ export async function detectWordPress({
   // Fallback core version check via /readme.html (passive GET)
   if (!coreVersion && fetchFn) {
     try {
-      const res = await fetchFn(`${origin}/readme.html`, {
+      const res = await fetchFn(`${wordpressBase}/readme.html`, {
         timeoutMs,
         maxBytes: 128 * 1024,
         maxRedirects: 2,
@@ -224,15 +277,43 @@ export async function detectWordPress({
     }
   }
 
+  const pluginMap = new Map(initial.plugins.map((plugin) => [plugin.slug, plugin]));
+  if (fetchFn) {
+    try {
+      const restRes = await fetchFn(`${wordpressBase}/wp-json/`, {
+        timeoutMs,
+        maxBytes: 512 * 1024,
+        maxRedirects: 2,
+        truncateOnLimit: true,
+      });
+      if (restRes.status === 200 && restRes.body) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(restRes.body);
+        } catch {
+          parsed = null;
+        }
+        for (const ns of parsed?.namespaces || []) {
+          if (CORE_REST_NAMESPACES.has(ns)) continue;
+          const slug = NAMESPACE_PLUGIN_SLUGS[ns] || String(ns).split('/')[0];
+          if (!SAFE_SLUG_REGEX.test(slug) || pluginMap.has(slug)) continue;
+          pluginMap.set(slug, { slug, verHints: [] });
+        }
+      }
+    } catch (err) {
+      couldNotCheck.push(`WP REST plugin discovery failed: ${err.message}`);
+    }
+  }
+
   // Probe plugin readme.txt files (polite cap)
-  const pluginsToCheck = initial.plugins.slice(0, maxPlugins);
+  const pluginsToCheck = [...pluginMap.values()].slice(0, maxPlugins);
   const plugins = [];
   for (const item of pluginsToCheck) {
     let version = null;
     let versionSource = null;
 
     if (fetchFn) {
-      const readmeUrl = `${origin}/wp-content/plugins/${item.slug}/readme.txt`;
+      const readmeUrl = `${wordpressBase}/wp-content/plugins/${item.slug}/readme.txt`;
       try {
         const res = await fetchFn(readmeUrl, {
           timeoutMs,
@@ -273,7 +354,7 @@ export async function detectWordPress({
     let versionSource = null;
 
     if (fetchFn) {
-      const styleUrl = `${origin}/wp-content/themes/${item.slug}/style.css`;
+      const styleUrl = `${wordpressBase}/wp-content/themes/${item.slug}/style.css`;
       try {
         const res = await fetchFn(styleUrl, {
           timeoutMs,
@@ -306,13 +387,14 @@ export async function detectWordPress({
 
   return {
     isWordPress: true,
+    wordpressBase,
     signals: initial.signals,
     coreVersion,
     coreVersionSource,
     plugins,
     themes,
     couldNotCheck,
-    truncatedPlugins: Math.max(0, initial.plugins.length - pluginsToCheck.length),
+    truncatedPlugins: Math.max(0, pluginMap.size - pluginsToCheck.length),
     truncatedThemes: Math.max(0, initial.themes.length - themesToCheck.length),
   };
 }

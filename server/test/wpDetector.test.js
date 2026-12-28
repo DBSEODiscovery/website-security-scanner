@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   detectWordPress,
+  detectWordPressBase,
   extractWordPressSignals,
   parsePluginReadmeVersion,
   parseThemeStyleVersion,
 } from '../src/scanner/wpDetector.js';
+import { collectSameSiteCandidates } from '../src/scanner/relatedPages.js';
 
 describe('wpDetector - signal extraction and version parsing', () => {
   it('returns isWordPress=false for plain non-WordPress HTML', () => {
@@ -98,5 +100,71 @@ describe('wpDetector - signal extraction and version parsing', () => {
     const theme = info.themes.find((t) => t.slug === 'mytheme');
     assert.equal(theme.version, '1.4.2');
     assert.equal(theme.versionSource, 'style.css');
+  });
+
+  it('uses a subdirectory WordPress base such as /blog for version probes', async () => {
+    const html = `
+      <html><head>
+        <link rel="https://api.w.org/" href="https://shop.example/blog/wp-json/" />
+        <link rel="stylesheet" href="https://shop.example/blog/wp-content/themes/kriti/style.css" />
+      </head><body>Blog</body></html>
+    `;
+    assert.equal(
+      detectWordPressBase(html, 'https://shop.example/blog/'),
+      'https://shop.example/blog'
+    );
+
+    const probed = [];
+    const info = await detectWordPress({
+      html,
+      headers: {},
+      finalUrl: 'https://shop.example/blog/',
+      fetchFn: async (url) => {
+        probed.push(url);
+        if (url.endsWith('/blog/wp-content/themes/kriti/style.css')) {
+          return { status: 200, body: '/*\nTheme Name: Kriti\nVersion: 2.1.0\n*/' };
+        }
+        return { status: 404, body: '' };
+      },
+    });
+
+    assert.equal(info.isWordPress, true);
+    assert.equal(info.wordpressBase, 'https://shop.example/blog');
+    assert.ok(probed.some((url) => url.includes('/blog/wp-content/themes/kriti/style.css')));
+    assert.equal(info.themes.find((t) => t.slug === 'kriti')?.version, '2.1.0');
+  });
+
+  it('discovers plugins from public wp-json namespaces when asset URLs are hidden', async () => {
+    const html = `
+      <html><head>
+        <link rel="https://api.w.org/" href="https://shop.example/blog/wp-json/" />
+        <link rel="stylesheet" href="https://shop.example/blog/wp-content/themes/kriti/style.css" />
+      </head><body>Blog</body></html>
+    `;
+    const info = await detectWordPress({
+      html,
+      headers: {},
+      finalUrl: 'https://shop.example/blog/',
+      fetchFn: async (url) => {
+        if (url.endsWith('/blog/wp-json/')) {
+          return {
+            status: 200,
+            body: JSON.stringify({ namespaces: ['wp/v2', 'contact-form-7/v1', 'yoast/v1', 'litespeed/v1'] }),
+          };
+        }
+        return { status: 404, body: '' };
+      },
+    });
+    const slugs = info.plugins.map((plugin) => plugin.slug).sort();
+    assert.deepEqual(slugs, ['contact-form-7', 'litespeed-cache', 'wordpress-seo']);
+  });
+
+  it('collects /blog as a same-site WordPress candidate from homepage links', () => {
+    const urls = collectSameSiteCandidates(
+      '<a href="https://shop.example/blog">Blog</a><a href="https://other.example/blog">Offsite</a>',
+      'https://shop.example/'
+    );
+    assert.ok(urls.some((url) => url === 'https://shop.example/blog/'));
+    assert.ok(!urls.some((url) => url.includes('other.example')));
   });
 });

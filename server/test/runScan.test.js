@@ -168,4 +168,139 @@ describe('runScan - full 9-step pipeline orchestration', () => {
     assert.equal(report.target.virustotal.checked, true);
     assert.ok(report.findings.some((f) => f.ruleId === 'virustotal-malicious'));
   });
+
+  it('finds a WordPress install on /blog when the homepage is a normal site', async () => {
+    const report = await runScan('https://shop.example/', {
+      validateFn: async () => ({
+        href: 'https://shop.example/',
+        hostname: 'shop.example',
+        port: 443,
+        addresses: [{ address: '93.184.216.34', family: 4 }],
+      }),
+      fetchFn: async (url) => {
+        if (url === 'https://shop.example/' || url === 'https://shop.example') {
+          return {
+            url: 'https://shop.example/',
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+            body: '<html><body><a href="/blog">Blog</a><h1>Shop</h1></body></html>',
+            bodyBytes: 70,
+            truncated: false,
+            redirects: [],
+            timingMs: 10,
+          };
+        }
+        if (String(url).includes('/blog')) {
+          return {
+            url: 'https://shop.example/blog/',
+            status: 200,
+            headers: { 'content-type': 'text/html', link: '<https://shop.example/blog/wp-json/>; rel="https://api.w.org/"' },
+            body: '<html><head><link rel="https://api.w.org/" href="https://shop.example/blog/wp-json/" /></head><body><link href="/blog/wp-content/themes/kriti/style.css" /></body></html>',
+            bodyBytes: 180,
+            truncated: false,
+            redirects: [],
+            timingMs: 10,
+          };
+        }
+        return { url, status: 404, headers: {}, body: '', bodyBytes: 0, truncated: false, redirects: [], timingMs: 8 };
+      },
+      inspectTlsFn: async () => ({
+        checked: true,
+        authorized: true,
+        protocol: 'TLSv1.3',
+        validTo: '2099-01-01T00:00:00.000Z',
+        daysUntilExpiry: 90,
+      }),
+      checkVtFn: async () => ({
+        checked: false,
+        findings: [],
+        couldNotCheck: ['skipped in test'],
+      }),
+    });
+
+    assert.equal(report.target.wordpress.isWordPress, true);
+    assert.equal(report.target.wordpress.homepageWasWordPress, false);
+    assert.match(report.target.wordpress.detectedOn, /\/blog\/?$/);
+    assert.equal(report.steps.find((s) => s.stepId === 'wp_detection').status, 'done');
+  });
+
+  it('reports casino spam injected into a WordPress blog post discovered from the homepage', async () => {
+    const infectedUrl = 'https://shop.example/blog/soya-chunks/';
+    const report = await runScan('https://shop.example/', {
+      validateFn: async () => ({
+        href: 'https://shop.example/',
+        hostname: 'shop.example',
+        port: 443,
+        addresses: [{ address: '93.184.216.34', family: 4 }],
+      }),
+      fetchFn: async (url) => {
+        const href = String(url);
+        if (href === 'https://shop.example/' || href === 'https://shop.example') {
+          return {
+            url: 'https://shop.example/',
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+            body: '<html><body><a href="/blog">Blog</a><h1>Shop</h1></body></html>',
+            bodyBytes: 70,
+            truncated: false,
+            redirects: [],
+            timingMs: 10,
+          };
+        }
+        if (href.includes('/feed')) {
+          return {
+            url: 'https://shop.example/blog/feed/',
+            status: 200,
+            headers: { 'content-type': 'application/rss+xml' },
+            body: `<?xml version="1.0"?><rss><channel><item><title>Soya Chunks</title><link>${infectedUrl}</link><description>When choosing an online casino for online gambling, users should check quality.</description></item></channel></rss>`,
+            bodyBytes: 240,
+            truncated: false,
+            redirects: [],
+            timingMs: 10,
+          };
+        }
+        if (href.includes('/soya-chunks')) {
+          return {
+            url: infectedUrl,
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+            body: '<html><head><title>Soya Chunks</title></head><body><p>When choosing an online casino for online gambling, users should check quality.</p></body></html>',
+            bodyBytes: 180,
+            truncated: false,
+            redirects: [],
+            timingMs: 10,
+          };
+        }
+        if (href.includes('/blog')) {
+          return {
+            url: 'https://shop.example/blog/',
+            status: 200,
+            headers: { 'content-type': 'text/html', link: '<https://shop.example/blog/wp-json/>; rel="https://api.w.org/"' },
+            body: '<html><head><link rel="https://api.w.org/" href="https://shop.example/blog/wp-json/" /></head><body><h1>Company blog</h1></body></html>',
+            bodyBytes: 180,
+            truncated: false,
+            redirects: [],
+            timingMs: 10,
+          };
+        }
+        return { url: href, status: 404, headers: {}, body: '', bodyBytes: 0, truncated: false, redirects: [], timingMs: 8 };
+      },
+      inspectTlsFn: async () => ({
+        checked: true,
+        authorized: true,
+        protocol: 'TLSv1.3',
+        validTo: '2099-01-01T00:00:00.000Z',
+        daysUntilExpiry: 90,
+      }),
+      checkVtFn: async () => ({
+        checked: false,
+        findings: [],
+        couldNotCheck: ['skipped in test'],
+      }),
+    });
+
+    assert.equal(report.target.wordpress.isWordPress, true);
+    assert.ok(report.findings.some((finding) => finding.ruleId === 'wordpress-feed-spam'));
+    assert.ok(report.findings.some((finding) => finding.ruleId === 'visible-spam-injection'));
+  });
 });
