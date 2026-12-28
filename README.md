@@ -74,7 +74,7 @@ The Express server can host both the API and the built React UI.
 
 ```powershell
 npm install --prefix server
-npm install --prefix client
+npm install --prefix client --include=dev
 npm run build --prefix client
 $env:NODE_ENV="production"
 npm start --prefix server
