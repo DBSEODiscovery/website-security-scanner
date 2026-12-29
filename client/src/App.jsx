@@ -3,58 +3,18 @@ import { useEffect, useRef, useState } from 'react';
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
 const INITIAL_STEPS = [
-  { stepId: 'url_check', label: 'URL check', status: 'waiting', message: 'Waiting' },
-  { stepId: 'fetch_site', label: 'Fetch site', status: 'waiting', message: 'Waiting' },
-  { stepId: 'ssl_headers', label: 'SSL and headers', status: 'waiting', message: 'Waiting' },
-  { stepId: 'code_analysis', label: 'Code analysis', status: 'waiting', message: 'Waiting' },
-  { stepId: 'cloaking', label: 'Cloaking', status: 'waiting', message: 'Waiting' },
-  { stepId: 'wp_detection', label: 'WordPress detection', status: 'waiting', message: 'Waiting' },
-  { stepId: 'vulnerabilities', label: 'Vulnerabilities', status: 'waiting', message: 'Waiting' },
-  { stepId: 'virustotal', label: 'VirusTotal', status: 'waiting', message: 'Waiting' },
-  { stepId: 'report', label: 'Report', status: 'waiting', message: 'Waiting' },
+  { stepId: 'url_check', label: 'Checking the website address', status: 'waiting', message: 'Waiting' },
+  { stepId: 'fetch_site', label: 'Opening the website', status: 'waiting', message: 'Waiting' },
+  { stepId: 'ssl_headers', label: 'Checking SSL and security settings', status: 'waiting', message: 'Waiting' },
+  { stepId: 'code_analysis', label: 'Looking for malware and spam', status: 'waiting', message: 'Waiting' },
+  { stepId: 'cloaking', label: 'Comparing visitor and Google views', status: 'waiting', message: 'Waiting' },
+  { stepId: 'wp_detection', label: 'Checking for WordPress', status: 'waiting', message: 'Waiting' },
+  { stepId: 'vulnerabilities', label: 'Checking WordPress software', status: 'waiting', message: 'Waiting' },
+  { stepId: 'virustotal', label: 'Checking website reputation', status: 'waiting', message: 'Waiting' },
+  { stepId: 'report', label: 'Preparing the report', status: 'waiting', message: 'Waiting' },
 ];
 
-const STATUS_META = {
-  waiting: {
-    label: 'Waiting',
-    badgeClass: 'border-slate-700 bg-slate-800/70 text-slate-400',
-    dotClass: 'bg-slate-600',
-  },
-  running: {
-    label: 'Running',
-    badgeClass: 'border-sky-500/40 bg-sky-500/15 text-sky-300',
-    dotClass: 'bg-sky-400 animate-pulse',
-  },
-  done: {
-    label: 'Done',
-    badgeClass: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
-    dotClass: 'bg-emerald-400',
-  },
-  issue: {
-    label: 'Issue found',
-    badgeClass: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
-    dotClass: 'bg-amber-400',
-  },
-  could_not_check: {
-    label: 'Could not check',
-    badgeClass: 'border-slate-600 bg-slate-800 text-slate-300',
-    dotClass: 'bg-slate-400',
-  },
-};
-
-const SEVERITY_BADGE = {
-  Critical: 'border-rose-500/50 bg-rose-500/20 text-rose-200',
-  High: 'border-orange-500/50 bg-orange-500/20 text-orange-200',
-  Medium: 'border-amber-500/50 bg-amber-500/20 text-amber-200',
-  Low: 'border-sky-500/50 bg-sky-500/20 text-sky-200',
-  Info: 'border-slate-600 bg-slate-800 text-slate-300',
-};
-
-const CONFIDENCE_BADGE = {
-  Confirmed: 'text-emerald-300',
-  Possible: 'text-sky-300',
-  Suspicious: 'text-amber-300',
-};
+const HARDENING_CATEGORIES = new Set(['SSL', 'Headers']);
 
 function parseSsePayload(event) {
   try {
@@ -64,8 +24,6 @@ function parseSsePayload(event) {
   }
 }
 
-const HARDENING_CATEGORIES = new Set(['SSL', 'Headers']);
-
 function isHardeningFinding(finding) {
   return HARDENING_CATEGORIES.has(finding?.category);
 }
@@ -74,144 +32,88 @@ function isReviewFinding(finding) {
   return finding?.confidence === 'Possible' && String(finding?.category || '').startsWith('WordPress');
 }
 
-function plainLanguageSummary(report, findings) {
-  const infection = findings.filter(
-    (finding) => !isHardeningFinding(finding) && !(finding?.confidence === 'Possible' && String(finding?.category || '').startsWith('WordPress'))
-  );
-  const review = findings.filter(
-    (finding) => finding?.confidence === 'Possible' && String(finding?.category || '').startsWith('WordPress')
-  );
-  const hardening = findings.filter((finding) => isHardeningFinding(finding));
-  const wp = report?.target?.wordpress;
-  const vt = report?.target?.virustotal;
-  const parts = [];
+function statusTone(status) {
+  if (status === 'done') return 'text-emerald-700';
+  if (status === 'issue') return 'text-amber-700';
+  if (status === 'running') return 'text-sky-700';
+  if (status === 'could_not_check') return 'text-slate-500';
+  return 'text-slate-400';
+}
 
-  if (wp?.isWordPress && wp.homepageWasWordPress === false && wp.detectedOn) {
-    parts.push(`The homepage is not WordPress, but a WordPress site was found at ${wp.detectedOn}.`);
-  } else if (wp?.isWordPress) {
-    parts.push('This website is running WordPress.');
-  } else {
-    parts.push('No WordPress install was found on the scanned page or the linked /blog section.');
-  }
-
-  if (infection.length > 0) {
-    parts.push(
-      `${infection.length} possible infection, spam injection, malware, or WordPress security issue(s) need review. These are listed first.`
-    );
-  } else {
-    parts.push('No malware, spam injection, or WordPress vulnerability was found in the public pages, blog feed, and recent posts we checked.');
-  }
-
-  if (review.length > 0) {
-    parts.push(
-      `${review.length} WordPress plugin/theme version(s) could not be confirmed from outside, so those items need a manual version check.`
-    );
-  }
-
-  if (hardening.length > 0) {
-    parts.push(
-      `${hardening.length} hardening warning(s) are missing security headers or SSL settings. These are not a virus.`
-    );
-  }
-
-  if (vt?.checked && vt.stats) {
-    parts.push(
-      `VirusTotal: ${vt.stats.malicious || 0} engine(s) flagged this URL as malicious.`
-    );
-  }
-
-  return parts.join(' ');
+function statusLabel(status) {
+  if (status === 'done') return 'Done';
+  if (status === 'issue') return 'Needs attention';
+  if (status === 'running') return 'Checking';
+  if (status === 'could_not_check') return 'Could not check';
+  return 'Waiting';
 }
 
 function FindingCard({ finding }) {
   return (
-    <article className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <span
-          className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-            SEVERITY_BADGE[finding.severity] || SEVERITY_BADGE.Info
-          }`}
-        >
-          {finding.severity}
-        </span>
-        <span className={`text-xs font-medium ${CONFIDENCE_BADGE[finding.confidence] || 'text-slate-300'}`}>
-          {finding.confidence}
-        </span>
-        <span className="text-xs text-slate-500">· {finding.category}</span>
-      </div>
+    <details className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <summary className="cursor-pointer list-none">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700">
+            {finding.severity}
+          </span>
+          <span className="text-sm text-slate-500">{finding.category}</span>
+        </div>
+        <h3 className="mt-3 text-xl font-semibold text-slate-900">{finding.title}</h3>
+        <p className="mt-2 text-base leading-7 text-slate-600">{finding.risk}</p>
+        <p className="mt-3 text-sm font-medium text-teal-700">Show details and how to fix</p>
+      </summary>
 
-      <h3 className="mt-2 text-base font-semibold text-white">{finding.title}</h3>
-      <p className="mt-2 text-sm text-slate-300">{finding.risk}</p>
-
-      <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs">
-        <p className="font-semibold text-slate-300">Evidence</p>
+      <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-base">
+        <p className="font-semibold text-slate-800">What we found</p>
         {finding.evidence?.url && (
-          <p className="mt-1 break-all font-mono text-slate-400">URL: {finding.evidence.url}</p>
+          <p className="mt-2 break-all text-slate-600">Page: {finding.evidence.url}</p>
         )}
         {finding.evidence?.snippet && (
-          <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-slate-200">
+          <pre className="mt-2 whitespace-pre-wrap break-all rounded-md bg-white p-3 text-sm text-slate-700">
             {finding.evidence.snippet}
           </pre>
         )}
-        {finding.evidence?.detail && <p className="mt-1.5 text-slate-400">{finding.evidence.detail}</p>}
+        {finding.evidence?.detail && <p className="mt-2 text-slate-600">{finding.evidence.detail}</p>}
       </div>
 
-      <div className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-xs">
-        <p className="font-semibold text-emerald-300">Where to fix</p>
-        <p className="mt-1 text-slate-200">
+      <div className="mt-4 rounded-lg border border-teal-100 bg-teal-50 p-4 text-base">
+        <p className="font-semibold text-teal-900">How to fix this</p>
+        <p className="mt-2 text-slate-700">
           {finding.fix?.where}
           {!finding.fix?.exactFileKnown && (
-            <span className="ml-1 text-slate-400">(exact file path cannot be confirmed from outside)</span>
+            <span className="text-slate-500"> The exact file cannot be confirmed from outside the website.</span>
           )}
         </p>
         {finding.fix?.steps?.length > 0 && (
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-slate-300">
+          <ol className="mt-3 list-decimal space-y-2 pl-5 text-slate-700">
             {finding.fix.steps.map((stepText, idx) => (
               <li key={idx}>{stepText}</li>
             ))}
           </ol>
         )}
         {finding.fix?.fixedVersion && (
-          <p className="mt-1.5 font-medium text-emerald-200">Fixed version: {finding.fix.fixedVersion}</p>
+          <p className="mt-2 font-medium text-teal-800">Fixed version: {finding.fix.fixedVersion}</p>
         )}
-        {finding.fix?.verify && (
-          <p className="mt-2 text-slate-400">
-            <strong className="text-slate-200">Verify:</strong> {finding.fix.verify}
-          </p>
-        )}
+        {finding.fix?.verify && <p className="mt-2 text-slate-600">Check again: {finding.fix.verify}</p>}
       </div>
-    </article>
+    </details>
   );
 }
 
-function ComponentList({ title, items }) {
-  if (!items?.length) {
-    return (
-      <p className="text-xs text-slate-400">
-        {title}: none detected from public HTML.
-      </p>
-    );
-  }
+function ResultCard({ title, status, detail, tone }) {
+  const tones = {
+    good: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    warn: 'border-amber-200 bg-amber-50 text-amber-800',
+    bad: 'border-rose-200 bg-rose-50 text-rose-800',
+    info: 'border-slate-200 bg-white text-slate-700',
+  };
 
   return (
-    <div>
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{title}</p>
-      <ul className="mt-2 space-y-1.5">
-        {items.map((item) => (
-          <li
-            key={item.slug}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
-          >
-            <span className="font-mono text-slate-200">{item.slug}</span>
-            <span className="text-slate-400">
-              {item.version
-                ? `${item.version}${item.versionSource ? ` · ${item.versionSource}` : ''}`
-                : 'Version unknown'}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <article className={`rounded-xl border p-5 shadow-sm ${tones[tone] || tones.info}`}>
+      <h3 className="text-lg font-semibold">{title}</h3>
+      <p className="mt-2 text-base font-medium">{status}</p>
+      <p className="mt-2 text-base leading-7 opacity-90">{detail}</p>
+    </article>
   );
 }
 
@@ -224,6 +126,7 @@ export default function App() {
   const [report, setReport] = useState(null);
   const [error, setError] = useState(null);
   const sourceRef = useRef(null);
+  const resultsRef = useRef(null);
 
   function closeStream() {
     if (sourceRef.current) {
@@ -256,6 +159,12 @@ export default function App() {
       closeStream();
     };
   }, []);
+
+  useEffect(() => {
+    if (report && resultsRef.current) {
+      resultsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [report]);
 
   function startScan(targetUrl) {
     const trimmed = targetUrl.trim();
@@ -322,8 +231,7 @@ export default function App() {
       if (completedCleanly) return;
       setError({
         code: 'STREAM_ERROR',
-        message:
-          'Lost connection to the scanner server (or rate limit reached). Wait a moment and try again.',
+        message: 'The scanner lost connection. Please wait a moment and try again.',
       });
       setScanning(false);
       closeStream();
@@ -347,13 +255,6 @@ export default function App() {
     URL.revokeObjectURL(objectUrl);
   }
 
-  const counts = report?.summary?.counts || {
-    Critical: 0,
-    High: 0,
-    Medium: 0,
-    Low: 0,
-    Info: 0,
-  };
   const wordpress = report?.target?.wordpress;
   const virustotal = report?.target?.virustotal;
   const vtStats = virustotal?.stats;
@@ -362,278 +263,345 @@ export default function App() {
   );
   const reviewFindings = findings.filter((finding) => isReviewFinding(finding));
   const hardeningFindings = findings.filter((finding) => isHardeningFinding(finding));
+  const vtMalicious = Number(vtStats?.malicious || 0);
+  const completedSteps = steps.filter((step) => step.status !== 'waiting' && step.status !== 'running').length;
+  const progressPercent = Math.round((completedSteps / steps.length) * 100);
+  const currentStep = steps.find((step) => step.status === 'running') || steps.find((step) => step.status === 'waiting');
+
+  let overallTone = 'good';
+  let overallTitle = 'No malware found';
+  let overallText = 'No malware, spam injection, or serious security issue was found in the public checks we ran.';
+
+  if (infectionFindings.length > 0 || vtMalicious > 0) {
+    overallTone = 'bad';
+    overallTitle = 'Security issue detected';
+    overallText =
+      'This website has a possible malware, spam, or reputation problem. Review the issues below and fix them as soon as possible.';
+  } else if (reviewFindings.length > 0 || hardeningFindings.length > 0) {
+    overallTone = 'warn';
+    overallTitle = 'Warnings found';
+    overallText =
+      'No malware was found, but some security settings or software versions still need attention.';
+  }
+
+  const malwareStatus =
+    infectionFindings.length > 0
+      ? `${infectionFindings.length} issue(s) found`
+      : 'No malware or spam found';
+  const reputationStatus = !virustotal
+    ? 'Not checked yet'
+    : virustotal.checked
+      ? vtMalicious > 0
+        ? `${vtMalicious} security engine(s) flagged this site`
+        : 'No blacklist or malware flags'
+      : 'Could not check reputation';
+  const softwareStatus = wordpress?.isWordPress
+    ? reviewFindings.length > 0
+      ? 'WordPress found, versions need a check'
+      : 'WordPress found'
+    : 'No WordPress install found';
+  const settingsStatus =
+    hardeningFindings.length > 0
+      ? `${hardeningFindings.length} security setting(s) missing`
+      : 'Security settings look complete';
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <main className="mx-auto max-w-4xl px-4 py-10 sm:py-14">
-        <header className="mb-8">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-              Passive scanner
-            </span>
-            {serverState === 'ready' && (
-              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-                Scanner online
-              </span>
-            )}
+    <div className="min-h-screen bg-[#f4f6f8] text-slate-800">
+      <header className="border-b border-slate-200 bg-[#16324f] text-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4">
+          <a href="#scanner" className="text-xl font-bold tracking-tight">
+            Website Security Scanner
+          </a>
+          <nav className="flex flex-wrap items-center gap-5 text-base">
+            <a href="#scanner" className="hover:text-teal-200">
+              Scan
+            </a>
+            <a href="#how-it-works" className="hover:text-teal-200">
+              How it works
+            </a>
+            <a href="#about" className="hover:text-teal-200">
+              About
+            </a>
+          </nav>
+        </div>
+      </header>
+
+      <main>
+        <section id="scanner" className="bg-white">
+          <div className="mx-auto max-w-4xl px-4 py-12 text-center sm:py-16">
+            <p className="text-base font-semibold uppercase tracking-wide text-teal-700">Free website checker</p>
+            <h1 className="mt-3 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
+              Free website malware and security checker
+            </h1>
+            <p className="mx-auto mt-4 max-w-3xl text-lg leading-8 text-slate-600">
+              Enter a website address and this scanner will check the public pages for malware, spam,
+              WordPress issues, SSL problems, and website reputation.
+            </p>
+
+            <form onSubmit={handleSubmit} className="mx-auto mt-8 flex max-w-3xl flex-col gap-3 sm:flex-row">
+              <label htmlFor="url-input" className="sr-only">
+                Website URL
+              </label>
+              <input
+                id="url-input"
+                type="text"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="example.com"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-4 text-lg text-slate-900 placeholder-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                autoComplete="off"
+                spellCheck={false}
+                required
+              />
+              <button
+                type="submit"
+                disabled={scanning || !url.trim()}
+                className="rounded-lg bg-teal-700 px-8 py-4 text-lg font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {scanning ? 'Scanning...' : 'Scan Website'}
+              </button>
+            </form>
+
+            <p className="mx-auto mt-4 max-w-3xl text-base leading-7 text-slate-500">
+              This is a free public scan. It can only see what a normal visitor can see, so a clean
+              result does not mean a website is 100% safe.
+            </p>
+
             {serverState === 'waking' && (
-              <span className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
-                Server is waking up...
-              </span>
+              <p className="mt-3 text-base text-amber-700">The scanner is waking up. This can take a few seconds.</p>
             )}
             {serverState === 'offline' && (
-              <span className="inline-flex items-center gap-2 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-300">
-                Server unreachable
-              </span>
+              <p className="mt-3 text-base text-rose-700">The scanner is currently offline. Please try again shortly.</p>
+            )}
+
+            {error && (
+              <div className="mx-auto mt-6 max-w-3xl rounded-lg border border-rose-200 bg-rose-50 p-4 text-left text-base text-rose-800">
+                <p className="font-semibold">The scan could not finish</p>
+                <p className="mt-1">{error.message}</p>
+              </div>
             )}
           </div>
-          <h1 className="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-            Website Security Scanner
-          </h1>
-          <p className="mt-2 text-sm text-slate-400 sm:text-base">
-            Passive external checks with live progress. WordPress advisories, SSL/headers,
-            reputation, and a downloadable report. No brute force and no exploitation.
-          </p>
-        </header>
-
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-xl sm:p-6">
-          <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
-            <label htmlFor="url-input" className="sr-only">
-              Website URL
-            </label>
-            <input
-              id="url-input"
-              type="text"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://example.com"
-              className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-              autoComplete="off"
-              spellCheck={false}
-              required
-            />
-            <button
-              type="submit"
-              disabled={scanning || !url.trim()}
-              className="rounded-xl bg-emerald-500 px-6 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {scanning ? 'Scanning...' : 'Scan website'}
-            </button>
-          </form>
-
-          {error && (
-            <div className="mt-5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm">
-              <p className="font-semibold text-rose-300">Scan stopped ({error.code})</p>
-              <p className="mt-1 text-slate-200">{error.message}</p>
-            </div>
-          )}
         </section>
 
-        {(scanning || report || error) && (
-          <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6">
-            <h2 className="text-lg font-semibold text-white">Live Scan Progress</h2>
-            <ol className="mt-4 space-y-2.5">
-              {steps.map((step) => {
-                const meta = STATUS_META[step.status] || STATUS_META.waiting;
-                return (
-                  <li
-                    key={step.stepId}
-                    className="flex flex-col gap-1.5 rounded-xl border border-slate-800/80 bg-slate-950/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="flex items-start gap-3">
-                      <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${meta.dotClass}`} />
+        {(scanning || report) && (
+          <section className="mx-auto max-w-5xl px-4 py-8">
+            {scanning && (
+              <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h2 className="text-2xl font-bold text-slate-900">Scanning your website</h2>
+                <p className="mt-2 text-lg text-slate-600">
+                  {currentStep ? currentStep.label : 'Finishing the scan'}...
+                </p>
+                <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-200">
+                  <div className="h-full rounded-full bg-teal-600 transition-all" style={{ width: `${progressPercent}%` }} />
+                </div>
+                <ol className="mt-5 grid gap-2 sm:grid-cols-2">
+                  {steps.map((step) => (
+                    <li key={step.stepId} className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3 text-base">
+                      <span>{step.label}</span>
+                      <span className={`font-medium ${statusTone(step.status)}`}>{statusLabel(step.status)}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+
+            {report && (
+              <div ref={resultsRef} className="space-y-6">
+                <div
+                  className={`rounded-xl border p-6 shadow-sm ${
+                    overallTone === 'bad'
+                      ? 'border-rose-200 bg-rose-50'
+                      : overallTone === 'warn'
+                        ? 'border-amber-200 bg-amber-50'
+                        : 'border-emerald-200 bg-emerald-50'
+                  }`}
+                >
+                  <p className="break-all text-base text-slate-600">{report.target.finalUrl}</p>
+                  <h2 className="mt-2 text-3xl font-bold text-slate-900">{overallTitle}</h2>
+                  <p className="mt-3 text-lg leading-8 text-slate-700">{overallText}</p>
+                  <div className="mt-5 flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() => startScan(url || report.target.inputUrl)}
+                      className="rounded-lg bg-teal-700 px-5 py-3 text-base font-semibold text-white hover:bg-teal-800"
+                    >
+                      Scan again
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadJson}
+                      className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-base font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      Download full report
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <ResultCard
+                    title="Malware and spam"
+                    status={malwareStatus}
+                    detail="Checks public pages, blog posts, and the WordPress feed for malware signs and injected spam."
+                    tone={infectionFindings.length > 0 ? 'bad' : 'good'}
+                  />
+                  <ResultCard
+                    title="Website reputation"
+                    status={reputationStatus}
+                    detail="Uses VirusTotal to see whether security companies have flagged this website."
+                    tone={!virustotal?.checked ? 'info' : vtMalicious > 0 ? 'bad' : 'good'}
+                  />
+                  <ResultCard
+                    title="Website software"
+                    status={softwareStatus}
+                    detail={
+                      wordpress?.isWordPress
+                        ? `WordPress was checked${wordpress.detectedOn ? ` at ${wordpress.detectedOn}` : ''}.`
+                        : 'No WordPress site was found on the homepage or common blog paths.'
+                    }
+                    tone={wordpress?.isWordPress && reviewFindings.length > 0 ? 'warn' : 'info'}
+                  />
+                  <ResultCard
+                    title="Security settings"
+                    status={settingsStatus}
+                    detail="Missing security headers are not a virus, but they should still be fixed."
+                    tone={hardeningFindings.length > 0 ? 'warn' : 'good'}
+                  />
+                </div>
+
+                {wordpress?.isWordPress && (
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+                    <h2 className="text-2xl font-bold text-slate-900">WordPress details</h2>
+                    <p className="mt-2 text-base text-slate-600">
+                      Core version: {wordpress.coreVersion || 'Hidden or unknown'}
+                      {wordpress.detectedOn ? ` · Checked page: ${wordpress.detectedOn}` : ''}
+                    </p>
+                    <div className="mt-4 grid gap-4 md:grid-cols-2">
                       <div>
-                        <p className="text-sm font-medium text-slate-100">{step.label}</p>
-                        {step.message && (
-                          <p className="mt-0.5 break-all text-xs text-slate-400">{step.message}</p>
-                        )}
+                        <h3 className="text-lg font-semibold">Plugins</h3>
+                        <ul className="mt-2 space-y-2">
+                          {(wordpress.plugins || []).map((item) => (
+                            <li key={item.slug} className="flex justify-between rounded-lg bg-slate-50 px-4 py-3 text-base">
+                              <span>{item.slug}</span>
+                              <span className="text-slate-500">{item.version || 'Version unknown'}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-semibold">Themes</h3>
+                        <ul className="mt-2 space-y-2">
+                          {(wordpress.themes || []).map((item) => (
+                            <li key={item.slug} className="flex justify-between rounded-lg bg-slate-50 px-4 py-3 text-base">
+                              <span>{item.slug}</span>
+                              <span className="text-slate-500">{item.version || 'Version unknown'}</span>
+                            </li>
+                          ))}
+                        </ul>
                       </div>
                     </div>
-                    <span
-                      className={`inline-flex w-fit shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${meta.badgeClass}`}
-                    >
-                      {meta.label}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-          </section>
-        )}
+                  </section>
+                )}
 
-        {report && (
-          <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <h2 className="text-xl font-bold text-white">{report.summary.overallLabel}</h2>
-                <p className="mt-1 break-all text-xs text-slate-400">
-                  Target: {report.target.finalUrl} · Duration: {report.durationMs} ms
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => startScan(url || report.target.inputUrl)}
-                  className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-700"
-                >
-                  Scan again
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadJson}
-                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
-                >
-                  Download report (JSON)
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
-              {['Critical', 'High', 'Medium', 'Low', 'Info'].map((sev) => (
-                <div
-                  key={sev}
-                  className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-center"
-                >
-                  <p className="text-xs text-slate-400">{sev}</p>
-                  <p className="mt-1 text-2xl font-bold text-white">{counts[sev] || 0}</p>
-                </div>
-              ))}
-            </div>
-
-            <p className="mt-4 rounded-xl border border-sky-500/20 bg-sky-500/5 p-3 text-sm text-slate-200">
-              {plainLanguageSummary(report, findings)}
-            </p>
-            <p className="mt-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-400">
-              {report.summary.disclaimer}
-            </p>
-          </section>
-        )}
-
-        {report && wordpress?.isWordPress && (
-          <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6">
-            <h2 className="text-lg font-semibold text-white">WordPress inventory</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Detected from public HTML, plugin readme files, and theme stylesheets.
-              {wordpress.detectedOn ? ` Checked page: ${wordpress.detectedOn}.` : ''}
-            </p>
-            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-sm">
-              <p className="text-slate-200">
-                Core:{' '}
-                <span className="font-medium text-white">
-                  {wordpress.coreVersion || 'Version hidden/unknown'}
-                </span>
-                {wordpress.coreVersionSource ? (
-                  <span className="text-slate-400"> · {wordpress.coreVersionSource}</span>
-                ) : null}
-              </p>
-            </div>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <ComponentList title="Plugins" items={wordpress.plugins} />
-              <ComponentList title="Themes" items={wordpress.themes} />
-            </div>
-          </section>
-        )}
-
-        {report && virustotal && (
-          <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 sm:p-6">
-            <h2 className="text-lg font-semibold text-white">VirusTotal reputation</h2>
-            {virustotal.checked && vtStats ? (
-              <>
-                <p className="mt-1 text-sm text-slate-400">
-                  {virustotal.fromCache ? 'Loaded from the 1-hour cache. ' : ''}
-                  Engine results for the scanned URL.
-                </p>
-                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  {[
-                    ['Malicious', vtStats.malicious],
-                    ['Suspicious', vtStats.suspicious],
-                    ['Harmless', vtStats.harmless],
-                    ['Undetected', vtStats.undetected],
-                  ].map(([label, value]) => (
-                    <div
-                      key={label}
-                      className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-center"
-                    >
-                      <p className="text-xs text-slate-400">{label}</p>
-                      <p className="mt-1 text-2xl font-bold text-white">{value || 0}</p>
-                    </div>
-                  ))}
-                </div>
-                {virustotal.guiUrl && (
-                  <p className="mt-3 break-all text-xs text-slate-400">
-                    Full vendor report:{' '}
-                    <a
-                      href={virustotal.guiUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-emerald-300 underline"
-                    >
-                      {virustotal.guiUrl}
+                {virustotal?.checked && virustotal.guiUrl && (
+                  <p className="text-base text-slate-600">
+                    Full reputation report:{' '}
+                    <a href={virustotal.guiUrl} target="_blank" rel="noreferrer" className="font-medium text-teal-700 underline">
+                      Open VirusTotal
                     </a>
                   </p>
                 )}
-              </>
-            ) : (
-              <p className="mt-2 text-sm text-slate-300">
-                {(virustotal.couldNotCheck || []).join(' ') ||
-                  'VirusTotal could not complete this check.'}
-              </p>
+
+                {infectionFindings.length > 0 && (
+                  <section className="space-y-4">
+                    <h2 className="text-2xl font-bold text-slate-900">Issues that need attention</h2>
+                    <p className="text-base text-slate-600">These are the most important findings from this scan.</p>
+                    {infectionFindings.map((finding) => (
+                      <FindingCard key={finding.id} finding={finding} />
+                    ))}
+                  </section>
+                )}
+
+                {reviewFindings.length > 0 && (
+                  <section className="space-y-4">
+                    <h2 className="text-2xl font-bold text-slate-900">Software that needs a version check</h2>
+                    <p className="text-base text-slate-600">
+                      These plugins or themes were found, but their versions are hidden. This is not proof of a virus.
+                    </p>
+                    {reviewFindings.map((finding) => (
+                      <FindingCard key={finding.id} finding={finding} />
+                    ))}
+                  </section>
+                )}
+
+                {hardeningFindings.length > 0 && (
+                  <section className="space-y-4">
+                    <h2 className="text-2xl font-bold text-slate-900">Security setting warnings</h2>
+                    <p className="text-base text-slate-600">These are missing protections. They are not a virus.</p>
+                    {hardeningFindings.map((finding) => (
+                      <FindingCard key={finding.id} finding={finding} />
+                    ))}
+                  </section>
+                )}
+
+                <p className="rounded-xl border border-slate-200 bg-white p-5 text-base leading-7 text-slate-600">
+                  {report.summary.disclaimer}
+                </p>
+              </div>
             )}
           </section>
         )}
 
-        {report && findings.length === 0 && (
-          <section className="mt-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-5">
-            <h2 className="text-lg font-semibold text-white">No findings in the checks we ran</h2>
-            <p className="mt-2 text-sm text-slate-300">
-              This does not mean the website is 100% safe. External passive scans cannot inspect
-              private admin areas, databases, or server-side source files.
-            </p>
-          </section>
-        )}
+        <section id="how-it-works" className="bg-white">
+          <div className="mx-auto max-w-6xl px-4 py-14">
+            <h2 className="text-center text-3xl font-bold text-slate-900">How this scanner checks a website</h2>
+            <div className="mt-8 grid gap-5 md:grid-cols-2">
+              <article className="rounded-xl border border-slate-200 p-6">
+                <h3 className="text-xl font-semibold text-slate-900">Scan for malware and spam</h3>
+                <p className="mt-2 text-base leading-7 text-slate-600">
+                  The scanner reads public pages, blog posts, and feeds to find malware signs and injected spam.
+                </p>
+              </article>
+              <article className="rounded-xl border border-slate-200 p-6">
+                <h3 className="text-xl font-semibold text-slate-900">Check website reputation</h3>
+                <p className="mt-2 text-base leading-7 text-slate-600">
+                  VirusTotal is used to see whether security companies have flagged the website as unsafe.
+                </p>
+              </article>
+              <article className="rounded-xl border border-slate-200 p-6">
+                <h3 className="text-xl font-semibold text-slate-900">Find WordPress issues</h3>
+                <p className="mt-2 text-base leading-7 text-slate-600">
+                  If the site uses WordPress, including a blog in a folder such as /blog, the scanner checks public software details.
+                </p>
+              </article>
+              <article className="rounded-xl border border-slate-200 p-6">
+                <h3 className="text-xl font-semibold text-slate-900">Review security settings</h3>
+                <p className="mt-2 text-base leading-7 text-slate-600">
+                  SSL and security headers are checked so missing protections are easy to see and fix.
+                </p>
+              </article>
+            </div>
+          </div>
+        </section>
 
-        {infectionFindings.length > 0 && (
-          <section className="mt-6 space-y-4">
-            <h2 className="text-lg font-semibold text-white">
-              Possible infection or security issues ({infectionFindings.length})
-            </h2>
-            <p className="text-sm text-slate-400">
-              Malware, spam injection, cloaking, reputation flags, and WordPress vulnerabilities appear here.
-            </p>
-            {infectionFindings.map((finding) => (
-              <FindingCard key={finding.id} finding={finding} />
-            ))}
-          </section>
-        )}
-
-        {reviewFindings.length > 0 && (
-          <section className="mt-6 space-y-4">
-            <h2 className="text-lg font-semibold text-white">
-              Needs a version check ({reviewFindings.length})
-            </h2>
-            <p className="text-sm text-slate-400">
-              These WordPress plugins or themes were found, but their versions are hidden. They are not confirmed infections.
-            </p>
-            {reviewFindings.map((finding) => (
-              <FindingCard key={finding.id} finding={finding} />
-            ))}
-          </section>
-        )}
-
-        {hardeningFindings.length > 0 && (
-          <section className="mt-6 space-y-4">
-            <h2 className="text-lg font-semibold text-white">
-              Hardening warnings ({hardeningFindings.length})
-            </h2>
-            <p className="text-sm text-slate-400">
-              Missing security headers and SSL settings. These are not a virus, but they should still be fixed.
-            </p>
-            {hardeningFindings.map((finding) => (
-              <FindingCard key={finding.id} finding={finding} />
-            ))}
-          </section>
-        )}
+        <section id="about" className="mx-auto max-w-4xl px-4 py-14">
+          <h2 className="text-3xl font-bold text-slate-900">About this website security checker</h2>
+          <p className="mt-4 text-lg leading-8 text-slate-600">
+            This free scanner visits a website the same way a normal visitor would. It looks for public
+            signs of malware, spam injection, WordPress problems, SSL issues, and reputation warnings.
+          </p>
+          <p className="mt-4 text-lg leading-8 text-slate-600">
+            A remote scan cannot open private admin pages, databases, or server files. If the result is
+            clean, it means no issues were found in the checks that ran. It does not guarantee that a
+            website is completely safe.
+          </p>
+        </section>
       </main>
+
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="mx-auto max-w-6xl px-4 py-6 text-base text-slate-500">
+          Website Security Scanner · Free public malware and security check
+        </div>
+      </footer>
     </div>
   );
 }
