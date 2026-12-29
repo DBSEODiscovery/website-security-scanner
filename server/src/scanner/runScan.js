@@ -618,6 +618,8 @@ export async function runScan(rawUrl, options = {}) {
       port: target.port,
       resolvedIps: target.addresses.map((a) => a.address),
       redirects: browserRes?.redirects || [],
+      server: typeof browserRes?.headers?.server === 'string' ? browserRes.headers.server : '',
+      poweredBy: typeof browserRes?.headers?.['x-powered-by'] === 'string' ? browserRes.headers['x-powered-by'] : '',
       tls: tlsInfo,
       wordpress: wpInfo,
       virustotal: vtSummary,

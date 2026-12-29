@@ -32,6 +32,24 @@ function isReviewFinding(finding) {
   return finding?.confidence === 'Possible' && String(finding?.category || '').startsWith('WordPress');
 }
 
+function getHeaderValue(value) {
+  return value && String(value).trim() ? String(value).trim() : 'Unknown';
+}
+
+function getRiskMeter({ infectionCount, vtMalicious, reviewCount, hardeningCount, findings }) {
+  const hasCritical = findings.some((finding) => finding.severity === 'Critical');
+  if (hasCritical || infectionCount > 0 || vtMalicious > 0) {
+    return { label: 'Critical Security Risk', percent: 100, tone: 'bad' };
+  }
+  if (reviewCount > 0 || findings.some((finding) => finding.severity === 'Medium')) {
+    return { label: 'Medium', percent: 52, tone: 'warn' };
+  }
+  if (hardeningCount > 0) {
+    return { label: 'Low', percent: 28, tone: 'warn' };
+  }
+  return { label: 'Minimal', percent: 8, tone: 'good' };
+}
+
 function statusTone(status) {
   if (status === 'done') return 'text-emerald-700';
   if (status === 'issue') return 'text-amber-700';
@@ -60,7 +78,7 @@ function FindingCard({ finding }) {
         </div>
         <h3 className="mt-3 text-xl font-semibold text-slate-900">{finding.title}</h3>
         <p className="mt-2 text-base leading-7 text-slate-600">{finding.risk}</p>
-        <p className="mt-3 text-sm font-medium text-teal-700">Show details and how to fix</p>
+        <p className="mt-3 text-sm font-medium text-[#9a3412]">More Details</p>
       </summary>
 
       <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-base">
@@ -76,8 +94,8 @@ function FindingCard({ finding }) {
         {finding.evidence?.detail && <p className="mt-2 text-slate-600">{finding.evidence.detail}</p>}
       </div>
 
-      <div className="mt-4 rounded-lg border border-teal-100 bg-teal-50 p-4 text-base">
-        <p className="font-semibold text-teal-900">How to fix this</p>
+      <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-base">
+        <p className="font-semibold text-amber-950">How to fix this</p>
         <p className="mt-2 text-slate-700">
           {finding.fix?.where}
           {!finding.fix?.exactFileKnown && (
@@ -92,7 +110,7 @@ function FindingCard({ finding }) {
           </ol>
         )}
         {finding.fix?.fixedVersion && (
-          <p className="mt-2 font-medium text-teal-800">Fixed version: {finding.fix.fixedVersion}</p>
+          <p className="mt-2 font-medium text-amber-900">Fixed version: {finding.fix.fixedVersion}</p>
         )}
         {finding.fix?.verify && <p className="mt-2 text-slate-600">Check again: {finding.fix.verify}</p>}
       </div>
@@ -284,6 +302,21 @@ export default function App() {
       'No malware was found, but some security settings or software versions still need attention.';
   }
 
+  const riskMeter = getRiskMeter({
+    infectionCount: infectionFindings.length,
+    vtMalicious,
+    reviewCount: reviewFindings.length,
+    hardeningCount: hardeningFindings.length,
+    findings,
+  });
+  const redirectTarget =
+    report?.target?.finalUrl && report.target.finalUrl !== report.target.normalizedUrl
+      ? report.target.finalUrl
+      : report?.target?.redirects?.[0]?.to || report?.target?.finalUrl || '';
+  const siteIp = report?.target?.resolvedIps?.[0] || 'Unknown';
+  const siteCms = wordpress?.isWordPress ? 'WordPress' : 'Unknown';
+  const siteServer = getHeaderValue(report?.target?.server);
+  const sitePoweredBy = getHeaderValue(report?.target?.poweredBy);
   const malwareStatus =
     infectionFindings.length > 0
       ? `${infectionFindings.length} issue(s) found`
@@ -306,20 +339,20 @@ export default function App() {
       : 'Security settings look complete';
 
   return (
-    <div className="min-h-screen bg-[#f4f6f8] text-slate-800">
-      <header className="border-b border-slate-200 bg-[#16324f] text-white">
+    <div className="min-h-screen bg-[#f7f3ec] text-slate-800">
+      <header className="border-b border-[#4c2a6d] bg-[#3b1d5a] text-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4">
           <a href="#scanner" className="text-xl font-bold tracking-tight">
             Website Security Scanner
           </a>
           <nav className="flex flex-wrap items-center gap-5 text-base">
-            <a href="#scanner" className="hover:text-teal-200">
+            <a href="#scanner" className="hover:text-amber-200">
               Scan
             </a>
-            <a href="#how-it-works" className="hover:text-teal-200">
+            <a href="#how-it-works" className="hover:text-amber-200">
               How it works
             </a>
-            <a href="#about" className="hover:text-teal-200">
+            <a href="#about" className="hover:text-amber-200">
               About
             </a>
           </nav>
@@ -329,7 +362,7 @@ export default function App() {
       <main>
         <section id="scanner" className="bg-white">
           <div className="mx-auto max-w-4xl px-4 py-12 text-center sm:py-16">
-            <p className="text-base font-semibold uppercase tracking-wide text-teal-700">Free website checker</p>
+            <p className="text-base font-semibold uppercase tracking-wide text-[#9a3412]">Free website checker</p>
             <h1 className="mt-3 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
               Free website malware and security checker
             </h1>
@@ -348,7 +381,7 @@ export default function App() {
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="example.com"
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-4 text-lg text-slate-900 placeholder-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-4 text-lg text-slate-900 placeholder-slate-400 focus:border-[#b45309] focus:outline-none focus:ring-2 focus:ring-[#b45309]/20"
                 autoComplete="off"
                 spellCheck={false}
                 required
@@ -356,7 +389,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={scanning || !url.trim()}
-                className="rounded-lg bg-teal-700 px-8 py-4 text-lg font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-[#b45309] px-8 py-4 text-lg font-semibold text-white transition hover:bg-[#92400e] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {scanning ? 'Scanning...' : 'Scan Website'}
               </button>
@@ -366,6 +399,7 @@ export default function App() {
               This is a free public scan. It can only see what a normal visitor can see, so a clean
               result does not mean a website is 100% safe.
             </p>
+            <p className="mt-4 text-base font-semibold text-[#3b1d5a]">Developed by SEO Discovery</p>
 
             {serverState === 'waking' && (
               <p className="mt-3 text-base text-amber-700">The scanner is waking up. This can take a few seconds.</p>
@@ -392,7 +426,7 @@ export default function App() {
                   {currentStep ? currentStep.label : 'Finishing the scan'}...
                 </p>
                 <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-200">
-                  <div className="h-full rounded-full bg-teal-600 transition-all" style={{ width: `${progressPercent}%` }} />
+                  <div className="h-full rounded-full bg-[#b45309] transition-all" style={{ width: `${progressPercent}%` }} />
                 </div>
                 <ol className="mt-5 grid gap-2 sm:grid-cols-2">
                   {steps.map((step) => (
@@ -407,23 +441,111 @@ export default function App() {
 
             {report && (
               <div ref={resultsRef} className="space-y-6">
-                <div
-                  className={`rounded-xl border p-6 shadow-sm ${
-                    overallTone === 'bad'
-                      ? 'border-rose-200 bg-rose-50'
-                      : overallTone === 'warn'
-                        ? 'border-amber-200 bg-amber-50'
-                        : 'border-emerald-200 bg-emerald-50'
-                  }`}
-                >
-                  <p className="break-all text-base text-slate-600">{report.target.finalUrl}</p>
-                  <h2 className="mt-2 text-3xl font-bold text-slate-900">{overallTitle}</h2>
-                  <p className="mt-3 text-lg leading-8 text-slate-700">{overallText}</p>
+                <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <p className="break-all text-lg font-semibold text-slate-800">{report.target.finalUrl}</p>
+
+                  <div
+                    className={`mt-5 flex items-start gap-4 rounded-lg border p-4 ${
+                      overallTone === 'bad'
+                        ? 'border-rose-200 bg-rose-50'
+                        : overallTone === 'warn'
+                          ? 'border-amber-200 bg-amber-50'
+                          : 'border-emerald-200 bg-emerald-50'
+                    }`}
+                  >
+                    <div
+                      className={`mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xl font-bold text-white ${
+                        overallTone === 'bad' ? 'bg-rose-600' : overallTone === 'warn' ? 'bg-amber-500' : 'bg-emerald-600'
+                      }`}
+                    >
+                      {overallTone === 'good' ? '✓' : '!'}
+                    </div>
+                    <div>
+                      <h2 className="text-2xl font-bold text-slate-900">
+                        {overallTone === 'bad' ? 'Warning: Malware Detected' : overallTitle}
+                      </h2>
+                      <p className="mt-1 text-base text-slate-700">
+                        {overallTone === 'bad'
+                          ? 'Infected with malware. Immediate action is required.'
+                          : overallText}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 grid gap-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-base md:grid-cols-2">
+                    <p>
+                      <span className="font-semibold text-slate-900">Redirects to:</span>{' '}
+                      <span className="break-all text-slate-700">{redirectTarget || 'No redirect'}</span>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-slate-900">IP address:</span>{' '}
+                      <span className="text-slate-700">{siteIp}</span>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-slate-900">CMS:</span>{' '}
+                      <span className="text-slate-700">{siteCms}</span>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-slate-900">Running on:</span>{' '}
+                      <span className="text-slate-700">{siteServer}</span>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-slate-900">Powered by:</span>{' '}
+                      <span className="text-slate-700">{sitePoweredBy}</span>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-slate-900">Hosting:</span>{' '}
+                      <span className="text-slate-700">Unknown</span>
+                    </p>
+                  </div>
+
+                  <div className="mt-6">
+                    <div className="h-3 overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full ${
+                          riskMeter.tone === 'bad' ? 'bg-rose-600' : riskMeter.tone === 'warn' ? 'bg-amber-500' : 'bg-emerald-600'
+                        }`}
+                        style={{ width: `${riskMeter.percent}%` }}
+                      />
+                    </div>
+                    <div className="mt-2 flex justify-between text-sm text-slate-500">
+                      <span>Minimal</span>
+                      <span>Low</span>
+                      <span>Medium</span>
+                      <span>High</span>
+                      <span>Critical Security Risk</span>
+                    </div>
+                    <p className="mt-2 text-base font-semibold text-slate-800">Current risk: {riskMeter.label}</p>
+                  </div>
+
+                  {infectionFindings.length > 0 && (
+                    <div className="mt-6 rounded-lg border border-rose-200 bg-white p-4">
+                      <h3 className="text-xl font-bold text-rose-700">Malware Found</h3>
+                      <ul className="mt-3 space-y-3">
+                        {infectionFindings.map((finding) => (
+                          <li key={finding.id} className="border-l-4 border-rose-500 pl-4">
+                            <p className="break-all text-base font-medium text-slate-900">
+                              {finding.evidence?.url || report.target.finalUrl}
+                            </p>
+                            <p className="mt-1 text-base text-slate-700">{finding.title}</p>
+                            {finding.evidence?.snippet && (
+                              <p className="mt-1 text-sm leading-6 text-slate-600">{finding.evidence.snippet}</p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-4 text-base leading-7 text-slate-700">
+                        This website needs immediate attention. Malware, spam, or infected code was found
+                        on a public page. Review the details below and clean the affected content.
+                      </p>
+                    </div>
+                  )}
+
                   <div className="mt-5 flex flex-wrap gap-3">
                     <button
                       type="button"
                       onClick={() => startScan(url || report.target.inputUrl)}
-                      className="rounded-lg bg-teal-700 px-5 py-3 text-base font-semibold text-white hover:bg-teal-800"
+                      className="rounded-lg bg-[#b45309] px-5 py-3 text-base font-semibold text-white hover:bg-[#92400e]"
                     >
                       Scan again
                     </button>
@@ -505,7 +627,7 @@ export default function App() {
                 {virustotal?.checked && virustotal.guiUrl && (
                   <p className="text-base text-slate-600">
                     Full reputation report:{' '}
-                    <a href={virustotal.guiUrl} target="_blank" rel="noreferrer" className="font-medium text-teal-700 underline">
+                    <a href={virustotal.guiUrl} target="_blank" rel="noreferrer" className="font-medium text-[#9a3412] underline">
                       Open VirusTotal
                     </a>
                   </p>
@@ -594,12 +716,16 @@ export default function App() {
             clean, it means no issues were found in the checks that ran. It does not guarantee that a
             website is completely safe.
           </p>
+          <p className="mt-4 text-lg leading-8 text-slate-600">
+            This free website malware scanner is developed by SEO Discovery.
+          </p>
         </section>
       </main>
 
       <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto max-w-6xl px-4 py-6 text-base text-slate-500">
-          Website Security Scanner · Free public malware and security check
+        <div className="mx-auto max-w-6xl px-4 py-6 text-base text-slate-600">
+          <p>Website Security Scanner · Free public malware and security check</p>
+          <p className="mt-2 font-semibold text-[#3b1d5a]">Developed by SEO Discovery</p>
         </div>
       </footer>
     </div>
