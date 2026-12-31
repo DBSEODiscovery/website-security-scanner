@@ -32,16 +32,48 @@ function isReviewFinding(finding) {
   return finding?.confidence === 'Possible' && String(finding?.category || '').startsWith('WordPress');
 }
 
+const MALWARE_RULE_IDS = new Set([
+  'crypto-miner-code',
+  'crypto-miner-domain',
+  'obfuscated-js-eval-atob',
+  'obfuscated-js-function-atob',
+  'obfuscated-js-dean-edwards-packer',
+  'obfuscated-js-eval-unescape',
+  'obfuscated-js-fromcharcode-chain',
+]);
+
+const SPAM_RULE_IDS = new Set([
+  'visible-spam-injection',
+  'wordpress-feed-spam',
+  'hidden-spam-links',
+  'cloaking-spam-content',
+]);
+
+function isMalwareFinding(finding) {
+  if (MALWARE_RULE_IDS.has(finding?.ruleId)) return true;
+  if (finding?.ruleId === 'hidden-iframe') {
+    const evidenceText = `${finding.evidence?.snippet || ''} ${finding.evidence?.detail || ''}`;
+    return /https?:\/\//i.test(evidenceText);
+  }
+  if (finding?.ruleId === 'virustotal-malicious') {
+    return finding.confidence === 'Confirmed';
+  }
+  return false;
+}
+
+function isSpamFinding(finding) {
+  return SPAM_RULE_IDS.has(finding?.ruleId);
+}
+
 function getHeaderValue(value) {
   return value && String(value).trim() ? String(value).trim() : 'Unknown';
 }
 
-function getRiskMeter({ infectionCount, vtMalicious, reviewCount, hardeningCount, findings }) {
-  const hasCritical = findings.some((finding) => finding.severity === 'Critical');
-  if (hasCritical || infectionCount > 0 || vtMalicious > 0) {
+function getRiskMeter({ malwareCount, spamCount, vtMalicious, reviewCount, hardeningCount, findings }) {
+  if (malwareCount > 0 || vtMalicious >= 2) {
     return { label: 'Critical Security Risk', percent: 100, tone: 'bad' };
   }
-  if (reviewCount > 0 || findings.some((finding) => finding.severity === 'Medium')) {
+  if (vtMalicious === 1 || spamCount > 0 || reviewCount > 0 || findings.some((finding) => finding.severity === 'Medium')) {
     return { label: 'Medium', percent: 52, tone: 'warn' };
   }
   if (hardeningCount > 0) {
@@ -78,7 +110,7 @@ function FindingCard({ finding }) {
         </div>
         <h3 className="mt-3 text-xl font-semibold text-slate-900">{finding.title}</h3>
         <p className="mt-2 text-base leading-7 text-slate-600">{finding.risk}</p>
-        <p className="mt-3 text-sm font-medium text-[#9a3412]">More Details</p>
+        <p className="mt-3 text-sm font-medium text-[#1d4e89]">More Details</p>
       </summary>
 
       <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-base">
@@ -276,34 +308,47 @@ export default function App() {
   const wordpress = report?.target?.wordpress;
   const virustotal = report?.target?.virustotal;
   const vtStats = virustotal?.stats;
-  const infectionFindings = findings.filter(
-    (finding) => !isHardeningFinding(finding) && !isReviewFinding(finding)
-  );
+  const malwareFindings = findings.filter((finding) => isMalwareFinding(finding));
+  const spamFindings = findings.filter((finding) => isSpamFinding(finding));
   const reviewFindings = findings.filter((finding) => isReviewFinding(finding));
   const hardeningFindings = findings.filter((finding) => isHardeningFinding(finding));
+  const otherFindings = findings.filter(
+    (finding) =>
+      !isMalwareFinding(finding) &&
+      !isSpamFinding(finding) &&
+      !isReviewFinding(finding) &&
+      !isHardeningFinding(finding)
+  );
   const vtMalicious = Number(vtStats?.malicious || 0);
   const completedSteps = steps.filter((step) => step.status !== 'waiting' && step.status !== 'running').length;
   const progressPercent = Math.round((completedSteps / steps.length) * 100);
   const currentStep = steps.find((step) => step.status === 'running') || steps.find((step) => step.status === 'waiting');
 
   let overallTone = 'good';
-  let overallTitle = 'No malware found';
-  let overallText = 'No malware, spam injection, or serious security issue was found in the public checks we ran.';
+  let overallTitle = 'No Malware Found';
+  let overallText = 'No malware was found in the public checks we ran.';
 
-  if (infectionFindings.length > 0 || vtMalicious > 0) {
+  if (malwareFindings.length > 0 || vtMalicious >= 2) {
     overallTone = 'bad';
-    overallTitle = 'Security issue detected';
-    overallText =
-      'This website has a possible malware, spam, or reputation problem. Review the issues below and fix them as soon as possible.';
-  } else if (reviewFindings.length > 0 || hardeningFindings.length > 0) {
+    overallTitle = 'Warning: Malware Detected';
+    overallText = 'Infected with malware. Immediate action is required.';
+  } else if (
+    spamFindings.length > 0 ||
+    vtMalicious === 1 ||
+    reviewFindings.length > 0 ||
+    hardeningFindings.length > 0 ||
+    otherFindings.length > 0
+  ) {
     overallTone = 'warn';
-    overallTitle = 'Warnings found';
-    overallText =
-      'No malware was found, but some security settings or software versions still need attention.';
+    overallTitle = 'No Malware Found';
+    overallText = spamFindings.length > 0
+      ? 'No malware was found, but spam injection or other warnings still need attention.'
+      : 'No malware was found, but some security settings or software versions still need attention.';
   }
 
   const riskMeter = getRiskMeter({
-    infectionCount: infectionFindings.length,
+    malwareCount: malwareFindings.length,
+    spamCount: spamFindings.length,
     vtMalicious,
     reviewCount: reviewFindings.length,
     hardeningCount: hardeningFindings.length,
@@ -318,9 +363,11 @@ export default function App() {
   const siteServer = getHeaderValue(report?.target?.server);
   const sitePoweredBy = getHeaderValue(report?.target?.poweredBy);
   const malwareStatus =
-    infectionFindings.length > 0
-      ? `${infectionFindings.length} issue(s) found`
-      : 'No malware or spam found';
+    malwareFindings.length > 0
+      ? `${malwareFindings.length} malware issue(s) found`
+      : spamFindings.length > 0
+        ? 'No malware found, spam warning found'
+        : 'No malware found';
   const reputationStatus = !virustotal
     ? 'Not checked yet'
     : virustotal.checked
@@ -339,20 +386,20 @@ export default function App() {
       : 'Security settings look complete';
 
   return (
-    <div className="min-h-screen bg-[#f7f3ec] text-slate-800">
-      <header className="border-b border-[#4c2a6d] bg-[#3b1d5a] text-white">
+    <div className="min-h-screen bg-[#f4f7fb] text-slate-800">
+      <header className="border-b border-[#16324a] bg-[#1b3a4b] text-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4">
           <a href="#scanner" className="text-xl font-bold tracking-tight">
             Website Security Scanner
           </a>
           <nav className="flex flex-wrap items-center gap-5 text-base">
-            <a href="#scanner" className="hover:text-amber-200">
+            <a href="#scanner" className="hover:text-orange-200">
               Scan
             </a>
-            <a href="#how-it-works" className="hover:text-amber-200">
+            <a href="#how-it-works" className="hover:text-orange-200">
               How it works
             </a>
-            <a href="#about" className="hover:text-amber-200">
+            <a href="#about" className="hover:text-orange-200">
               About
             </a>
           </nav>
@@ -362,7 +409,7 @@ export default function App() {
       <main>
         <section id="scanner" className="bg-white">
           <div className="mx-auto max-w-4xl px-4 py-12 text-center sm:py-16">
-            <p className="text-base font-semibold uppercase tracking-wide text-[#9a3412]">Free website checker</p>
+            <p className="text-base font-semibold uppercase tracking-wide text-[#c05621]">Free website checker</p>
             <h1 className="mt-3 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
               Free website malware and security checker
             </h1>
@@ -381,7 +428,7 @@ export default function App() {
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="example.com"
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-4 text-lg text-slate-900 placeholder-slate-400 focus:border-[#b45309] focus:outline-none focus:ring-2 focus:ring-[#b45309]/20"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-4 text-lg text-slate-900 placeholder-slate-400 focus:border-[#e36a2c] focus:outline-none focus:ring-2 focus:ring-[#e36a2c]/20"
                 autoComplete="off"
                 spellCheck={false}
                 required
@@ -389,7 +436,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={scanning || !url.trim()}
-                className="rounded-lg bg-[#b45309] px-8 py-4 text-lg font-semibold text-white transition hover:bg-[#92400e] disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-[#e36a2c] px-8 py-4 text-lg font-semibold text-white transition hover:bg-[#c4531d] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {scanning ? 'Scanning...' : 'Scan Website'}
               </button>
@@ -399,8 +446,6 @@ export default function App() {
               This is a free public scan. It can only see what a normal visitor can see, so a clean
               result does not mean a website is 100% safe.
             </p>
-            <p className="mt-4 text-base font-semibold text-[#3b1d5a]">Developed by SEO Discovery</p>
-
             {serverState === 'waking' && (
               <p className="mt-3 text-base text-amber-700">The scanner is waking up. This can take a few seconds.</p>
             )}
@@ -426,7 +471,7 @@ export default function App() {
                   {currentStep ? currentStep.label : 'Finishing the scan'}...
                 </p>
                 <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-200">
-                  <div className="h-full rounded-full bg-[#b45309] transition-all" style={{ width: `${progressPercent}%` }} />
+                  <div className="h-full rounded-full bg-[#e36a2c] transition-all" style={{ width: `${progressPercent}%` }} />
                 </div>
                 <ol className="mt-5 grid gap-2 sm:grid-cols-2">
                   {steps.map((step) => (
@@ -461,13 +506,10 @@ export default function App() {
                       {overallTone === 'good' ? '✓' : '!'}
                     </div>
                     <div>
-                      <h2 className="text-2xl font-bold text-slate-900">
-                        {overallTone === 'bad' ? 'Warning: Malware Detected' : overallTitle}
-                      </h2>
-                      <p className="mt-1 text-base text-slate-700">
-                        {overallTone === 'bad'
-                          ? 'Infected with malware. Immediate action is required.'
-                          : overallText}
+                      <h2 className="text-2xl font-bold text-slate-900">{overallTitle}</h2>
+                      <p className="mt-1 text-base text-slate-700">{overallText}</p>
+                      <p className="mt-2 text-base font-medium text-slate-700">
+                        {vtMalicious >= 2 ? 'Site is blacklisted' : 'Site is not blacklisted'}
                       </p>
                     </div>
                   </div>
@@ -518,11 +560,11 @@ export default function App() {
                     <p className="mt-2 text-base font-semibold text-slate-800">Current risk: {riskMeter.label}</p>
                   </div>
 
-                  {infectionFindings.length > 0 && (
+                  {malwareFindings.length > 0 && (
                     <div className="mt-6 rounded-lg border border-rose-200 bg-white p-4">
                       <h3 className="text-xl font-bold text-rose-700">Malware Found</h3>
                       <ul className="mt-3 space-y-3">
-                        {infectionFindings.map((finding) => (
+                        {malwareFindings.map((finding) => (
                           <li key={finding.id} className="border-l-4 border-rose-500 pl-4">
                             <p className="break-all text-base font-medium text-slate-900">
                               {finding.evidence?.url || report.target.finalUrl}
@@ -535,9 +577,28 @@ export default function App() {
                         ))}
                       </ul>
                       <p className="mt-4 text-base leading-7 text-slate-700">
-                        This website needs immediate attention. Malware, spam, or infected code was found
+                        This website needs immediate attention. Malware or infected code was found
                         on a public page. Review the details below and clean the affected content.
                       </p>
+                    </div>
+                  )}
+
+                  {spamFindings.length > 0 && (
+                    <div className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                      <h3 className="text-xl font-bold text-amber-800">Spam injection found</h3>
+                      <p className="mt-2 text-base text-slate-700">
+                        This is a warning, not a confirmed malware infection.
+                      </p>
+                      <ul className="mt-3 space-y-3">
+                        {spamFindings.map((finding) => (
+                          <li key={finding.id} className="border-l-4 border-amber-500 pl-4">
+                            <p className="break-all text-base font-medium text-slate-900">
+                              {finding.evidence?.url || report.target.finalUrl}
+                            </p>
+                            <p className="mt-1 text-base text-slate-700">{finding.title}</p>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
 
@@ -545,7 +606,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => startScan(url || report.target.inputUrl)}
-                      className="rounded-lg bg-[#b45309] px-5 py-3 text-base font-semibold text-white hover:bg-[#92400e]"
+                      className="rounded-lg bg-[#e36a2c] px-5 py-3 text-base font-semibold text-white hover:bg-[#c4531d]"
                     >
                       Scan again
                     </button>
@@ -564,7 +625,7 @@ export default function App() {
                     title="Malware and spam"
                     status={malwareStatus}
                     detail="Checks public pages, blog posts, and the WordPress feed for malware signs and injected spam."
-                    tone={infectionFindings.length > 0 ? 'bad' : 'good'}
+                    tone={malwareFindings.length > 0 ? 'bad' : spamFindings.length > 0 ? 'warn' : 'good'}
                   />
                   <ResultCard
                     title="Website reputation"
@@ -627,17 +688,39 @@ export default function App() {
                 {virustotal?.checked && virustotal.guiUrl && (
                   <p className="text-base text-slate-600">
                     Full reputation report:{' '}
-                    <a href={virustotal.guiUrl} target="_blank" rel="noreferrer" className="font-medium text-[#9a3412] underline">
+                    <a href={virustotal.guiUrl} target="_blank" rel="noreferrer" className="font-medium text-[#1d4e89] underline">
                       Open VirusTotal
                     </a>
                   </p>
                 )}
 
-                {infectionFindings.length > 0 && (
+                {malwareFindings.length > 0 && (
                   <section className="space-y-4">
-                    <h2 className="text-2xl font-bold text-slate-900">Issues that need attention</h2>
-                    <p className="text-base text-slate-600">These are the most important findings from this scan.</p>
-                    {infectionFindings.map((finding) => (
+                    <h2 className="text-2xl font-bold text-slate-900">Malware that needs attention</h2>
+                    <p className="text-base text-slate-600">These findings match malware or infected-code checks.</p>
+                    {malwareFindings.map((finding) => (
+                      <FindingCard key={finding.id} finding={finding} />
+                    ))}
+                  </section>
+                )}
+
+                {spamFindings.length > 0 && (
+                  <section className="space-y-4">
+                    <h2 className="text-2xl font-bold text-slate-900">Spam warnings</h2>
+                    <p className="text-base text-slate-600">
+                      Spam injection is a warning. It is not labeled as malware unless malware code is also found.
+                    </p>
+                    {spamFindings.map((finding) => (
+                      <FindingCard key={finding.id} finding={finding} />
+                    ))}
+                  </section>
+                )}
+
+                {otherFindings.length > 0 && (
+                  <section className="space-y-4">
+                    <h2 className="text-2xl font-bold text-slate-900">Other security warnings</h2>
+                    <p className="text-base text-slate-600">These items need review. They are not confirmed malware.</p>
+                    {otherFindings.map((finding) => (
                       <FindingCard key={finding.id} finding={finding} />
                     ))}
                   </section>
@@ -716,16 +799,13 @@ export default function App() {
             clean, it means no issues were found in the checks that ran. It does not guarantee that a
             website is completely safe.
           </p>
-          <p className="mt-4 text-lg leading-8 text-slate-600">
-            This free website malware scanner is developed by SEO Discovery.
-          </p>
         </section>
       </main>
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto max-w-6xl px-4 py-6 text-base text-slate-600">
           <p>Website Security Scanner · Free public malware and security check</p>
-          <p className="mt-2 font-semibold text-[#3b1d5a]">Developed by SEO Discovery</p>
+          <p className="mt-2 font-semibold text-[#1b3a4b]">Developed by seoDiscovery pvt. ltd.</p>
         </div>
       </footer>
     </div>

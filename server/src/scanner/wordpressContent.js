@@ -1,4 +1,4 @@
-import { analyzeCode, findSpamKeywordHits } from './codeAnalysis.js';
+import { analyzeCode, findSpamKeywordHits, isLikelySpamInjection } from './codeAnalysis.js';
 import { createFinding } from './findings.js';
 
 function decodeXml(text) {
@@ -69,7 +69,7 @@ export async function scanWordPressPublicContent({
       items = extractFeedItems(res.body);
       if (items.length > 0) {
         const feedHits = findSpamKeywordHits(decodeXml(res.body.replace(/<[^>]+>/g, ' ')));
-        if (feedHits.length > 0) {
+        if (isLikelySpamInjection(feedHits)) {
           findings.push(
             createFinding({
               ruleId: 'wordpress-feed-spam',
@@ -104,7 +104,7 @@ export async function scanWordPressPublicContent({
   }
 
   const spamPostUrls = items
-    .filter((item) => findSpamKeywordHits(decodeXml(item.content.replace(/<[^>]+>/g, ' '))).length > 0)
+    .filter((item) => isLikelySpamInjection(findSpamKeywordHits(decodeXml(item.content.replace(/<[^>]+>/g, ' ')))))
     .map((item) => item.link);
   const recentPostUrls = items.map((item) => item.link).filter(Boolean);
   const postUrls = uniqueUrls([...spamPostUrls, ...recentPostUrls]).slice(0, maxPosts);

@@ -81,6 +81,24 @@ function isEmojiOrJoinerEscape(blob) {
 const SPAM_KEYWORDS_REGEX =
   /\b(viagra|cialis|levitra|casino|poker|slot\s*gacor|online\s*gambling|sportsbook|payday\s*loan|buy\s*cheap\s*meds|replica\s*watch|escort|betting\s*tips|crypto\s*doubler|free\s*spins)\b/i;
 
+const STRONG_SPAM_WORDS = new Set([
+  'online gambling',
+  'slot gacor',
+  'buy cheap meds',
+  'replica watch',
+  'crypto doubler',
+  'free spins',
+  'payday loan',
+  'betting tips',
+  'sportsbook',
+]);
+
+export function isLikelySpamInjection(hits) {
+  if (!Array.isArray(hits) || hits.length === 0) return false;
+  if (hits.length >= 2) return true;
+  return hits.some((hit) => STRONG_SPAM_WORDS.has(hit.word));
+}
+
 export function findSpamKeywordHits(text) {
   const re = new RegExp(SPAM_KEYWORDS_REGEX.source, 'gi');
   const hits = [];
@@ -115,6 +133,15 @@ const KNOWN_LEGIT_HIDDEN_IFRAME_HOSTS = [
   'connect.facebook.net',
   'bid.g.doubleclick.net',
   'td.doubleclick.net',
+  'www.google.com',
+  'maps.google.com',
+  'www.gstatic.com',
+  'www.recaptcha.net',
+  'recaptcha.google.com',
+  'www.youtube.com',
+  'youtube.com',
+  'www.youtube-nocookie.com',
+  'player.vimeo.com',
 ];
 
 function isHiddenStyle(styleAttr = '') {
@@ -579,7 +606,7 @@ export async function analyzeCode({
     visibleRoot('script, style, noscript, svg').remove();
     const visibleText = visibleRoot('body').text().replace(/\s+/g, ' ').trim();
     const spamHits = findSpamKeywordHits(visibleText);
-    if (spamHits.length > 0) {
+    if (isLikelySpamInjection(spamHits)) {
       findings.push(
         createFinding({
           ruleId: 'visible-spam-injection',
