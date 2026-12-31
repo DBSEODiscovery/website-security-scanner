@@ -110,7 +110,7 @@ function FindingCard({ finding }) {
         </div>
         <h3 className="mt-3 text-xl font-semibold text-slate-900">{finding.title}</h3>
         <p className="mt-2 text-base leading-7 text-slate-600">{finding.risk}</p>
-        <p className="mt-3 text-sm font-medium text-[#1d4e89]">More Details</p>
+        <p className="mt-3 text-sm font-medium text-[#0f766e]">More Details</p>
       </summary>
 
       <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-base">
@@ -386,20 +386,20 @@ export default function App() {
       : 'Security settings look complete';
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] text-slate-800">
-      <header className="border-b border-[#16324a] bg-[#1b3a4b] text-white">
+    <div className="min-h-screen bg-[#f3f7f7] text-slate-800">
+      <header className="border-b border-[#0a2f3b] bg-[#0f3d4c] text-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4">
           <a href="#scanner" className="text-xl font-bold tracking-tight">
             Website Security Scanner
           </a>
           <nav className="flex flex-wrap items-center gap-5 text-base">
-            <a href="#scanner" className="hover:text-orange-200">
+            <a href="#scanner" className="hover:text-teal-200">
               Scan
             </a>
-            <a href="#how-it-works" className="hover:text-orange-200">
+            <a href="#how-it-works" className="hover:text-teal-200">
               How it works
             </a>
-            <a href="#about" className="hover:text-orange-200">
+            <a href="#about" className="hover:text-teal-200">
               About
             </a>
           </nav>
@@ -409,7 +409,7 @@ export default function App() {
       <main>
         <section id="scanner" className="bg-white">
           <div className="mx-auto max-w-4xl px-4 py-12 text-center sm:py-16">
-            <p className="text-base font-semibold uppercase tracking-wide text-[#c05621]">Free website checker</p>
+            <p className="text-base font-semibold uppercase tracking-wide text-[#0f766e]">Free website checker</p>
             <h1 className="mt-3 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
               Free website malware and security checker
             </h1>
@@ -428,7 +428,7 @@ export default function App() {
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="example.com"
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-4 text-lg text-slate-900 placeholder-slate-400 focus:border-[#e36a2c] focus:outline-none focus:ring-2 focus:ring-[#e36a2c]/20"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-4 py-4 text-lg text-slate-900 placeholder-slate-400 focus:border-[#0f766e] focus:outline-none focus:ring-2 focus:ring-[#0f766e]/20"
                 autoComplete="off"
                 spellCheck={false}
                 required
@@ -436,7 +436,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={scanning || !url.trim()}
-                className="rounded-lg bg-[#e36a2c] px-8 py-4 text-lg font-semibold text-white transition hover:bg-[#c4531d] disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-[#0f766e] px-8 py-4 text-lg font-semibold text-white transition hover:bg-[#115e59] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {scanning ? 'Scanning...' : 'Scan Website'}
               </button>
@@ -471,7 +471,7 @@ export default function App() {
                   {currentStep ? currentStep.label : 'Finishing the scan'}...
                 </p>
                 <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-200">
-                  <div className="h-full rounded-full bg-[#e36a2c] transition-all" style={{ width: `${progressPercent}%` }} />
+                  <div className="h-full rounded-full bg-[#0f766e] transition-all" style={{ width: `${progressPercent}%` }} />
                 </div>
                 <ol className="mt-5 grid gap-2 sm:grid-cols-2">
                   {steps.map((step) => (
@@ -606,7 +606,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => startScan(url || report.target.inputUrl)}
-                      className="rounded-lg bg-[#e36a2c] px-5 py-3 text-base font-semibold text-white hover:bg-[#c4531d]"
+                      className="rounded-lg bg-[#0f766e] px-5 py-3 text-base font-semibold text-white hover:bg-[#115e59]"
                     >
                       Scan again
                     </button>
@@ -688,7 +688,7 @@ export default function App() {
                 {virustotal?.checked && virustotal.guiUrl && (
                   <p className="text-base text-slate-600">
                     Full reputation report:{' '}
-                    <a href={virustotal.guiUrl} target="_blank" rel="noreferrer" className="font-medium text-[#1d4e89] underline">
+                    <a href={virustotal.guiUrl} target="_blank" rel="noreferrer" className="font-medium text-[#0f766e] underline">
                       Open VirusTotal
                     </a>
                   </p>
@@ -805,7 +805,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto max-w-6xl px-4 py-6 text-base text-slate-600">
           <p>Website Security Scanner · Free public malware and security check</p>
-          <p className="mt-2 font-semibold text-[#1b3a4b]">Developed by seoDiscovery pvt. ltd.</p>
+          <p className="mt-2 font-semibold text-[#0f3d4c]">Developed by seoDiscovery pvt. ltd.</p>
         </div>
       </footer>
     </div>
